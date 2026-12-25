@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>سوبر ماركت - نظام إدارة المحل</title>
+<link rel="icon" href="./icon-192.png">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#0d7a63">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -5315,7 +5316,17 @@ function renderBackup(){
         <div class="help" style="margin:0">التخزين: ${_ls ? "localStorage (بديل)" : "IndexedDB"} — البيانات على هذا الجهاز فقط.</div>
         <button class="btn btn-danger btn-sm" data-action="resetDemo">إعادة تعيين للبيانات التجريبية</button>
       </div>
+      <div class="divider"></div>
+      <div class="row-between" style="gap:10px;align-items:flex-start">
+        <div style="min-width:0">
+          <div class="small muted">نسخة التطبيق اللي شغالة دلوقتي</div>
+          <div class="small bold" id="buildStamp" style="margin-top:2px">—</div>
+          <div class="mono" id="buildCache" style="font-size:11px;color:#8b948f;margin-top:2px;word-break:break-all"></div>
+        </div>
+        <button class="btn btn-sm" data-action="checkUpdate">تحقق من تحديث</button>
+      </div>
     </div>`;
+  if (window.__paintBuild) window.__paintBuild();
 }
 
 CHANGES.payName = (v, d) => {
@@ -5458,6 +5469,19 @@ ACTIONS.saveShop = async () => {
   toast("تم حفظ بيانات المحل");
 };
 
+ACTIONS.checkUpdate = async () => {
+  if (!("serviceWorker" in navigator)) { toast("دي نسخة محلية، مفيش تحديث تلقائي"); return; }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) { toast("مفيش نسخة محفوظة للتحقق منها دلوقتي"); return; }
+    toast("بنشوف لو فيه نسخة جديدة…");
+    await reg.update();
+    setTimeout(() => location.reload(), 900);
+  } catch (e) {
+    toast("مش قادر أتحقق من التحديث دلوقتي — اتأكد من النت", "err");
+  }
+};
+
 ACTIONS.resetDemo = () => {
   openModal("إعادة تعيين البيانات", `
     <p style="margin:0 0 10px">هيتم مسح كل البيانات وإرجاع البيانات التجريبية من الأول (٢٧ منتج، موردين، عملاء، فواتير).</p>
@@ -5550,19 +5574,60 @@ document.addEventListener("keydown", e => {
 })();
 </script>
 <script>
-/* تسجيل عامل الخدمة: بيشتغل بس على http/https، ولو الملف مفتوح من file:// بيكمّل عادي من غير ما يرمي خطأ */
+/* تسجيل عامل الخدمة + بيان نسخة التطبيق
+   النسخة بتتقرا من عامل الخدمة نفسه (postMessage) مش من ثابت هنا، عشان الرقم
+   اللي على الشاشة يكون اللي المتصفح شغال بيه فعلًا. على file:// مفيش عامل خدمة،
+   فالسطر بيقول «نسخة محلية» بدل ما يخمّن. */
 (function () {
-  try {
-    if (!("serviceWorker" in navigator)) return;
-    if (!/^https?:$/.test(location.protocol)) return;
+  var info = { state: "pending", label: "", cache: "" };
+
+  function paint() {
+    var label = "", cache = "";
+    if (info.state === "controlled") { label = info.label; cache = info.cache; }
+    else if (info.state === "first-run") label = "أول تشغيل — لسه مش متحكم فيه";
+    else if (info.state === "local") label = "نسخة محلية — من غير سيرفر";
+    else label = "بيتحقق من النسخة…";
+    var a = document.getElementById("buildStamp");
+    if (a) a.textContent = label;
+    var c = document.getElementById("buildCache");
+    if (c) c.textContent = cache;
+  }
+  window.__paintBuild = paint;
+
+  function ask() {
+    if (!("serviceWorker" in navigator)) { info = { state: "local" }; paint(); return; }
+    var ctl = navigator.serviceWorker.controller;
+    if (!ctl) { info = { state: "first-run" }; paint(); return; }
+    var done = false;
+    try {
+      var ch = new MessageChannel();
+      ch.port1.onmessage = function (e) {
+        var d = e.data || {};
+        if (!d.cache) return;
+        done = true;
+        info = { state: "controlled", label: "بناء " + String(d.build || "?") + " · " + String(d.version || ""), cache: d.cache };
+        paint();
+      };
+      ctl.postMessage({ type: "build-info" }, [ch.port2]);
+    } catch (err) {}
+    setTimeout(function () { if (!done) { info = { state: "first-run" }; paint(); } }, 1800);
+  }
+
+  if (/^https?:$/.test(location.protocol) && ("serviceWorker" in navigator)) {
     window.addEventListener("load", function () {
       try {
-        navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(function (reg) {
-          try { reg.update(); } catch (e) {}
-        }).catch(function () {});
+        navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" })
+          .then(function (reg) { try { reg.update(); } catch (e) {} })
+          .catch(function () {});
       } catch (e) {}
+      ask();
     });
-  } catch (e) {}
+    try { navigator.serviceWorker.addEventListener("controllerchange", ask); } catch (e) {}
+  } else {
+    info = { state: "local" };
+  }
+  document.addEventListener("DOMContentLoaded", paint);
+  paint();
 })();
 </script>
 </body>
