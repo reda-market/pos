@@ -547,9 +547,99 @@ body.is-locked .mgr-only{display:none!important}
   .ret-meta{display:none}
   #modalBody table td,#modalBody table th{padding:7px 5px}
 }
+
+/* ================= شاشة الدخول والمستخدمين والصلاحيات ================= */
+body.auth-pending .app,body.auth-pending #mnav,body.auth-pending #cartBar,
+body.auth-pending #cartBackdrop,body.auth-pending #persistWarn{display:none!important}
+body.auth-pending{background:#0d7a63}
+.auth-screen{position:fixed;inset:0;z-index:9000;display:none;align-items:center;justify-content:center;
+  padding:18px;background:linear-gradient(160deg,#0d7a63,#0a5f4d 55%,#084a3d);overflow:auto}
+body.auth-pending .auth-screen{display:flex}
+.auth-card{width:100%;max-width:392px;background:#fff;border-radius:18px;box-shadow:0 20px 55px rgba(0,0,0,.3);
+  padding:26px 22px 20px;margin:auto}
+.auth-brand{display:flex;align-items:center;gap:11px;margin-bottom:16px}
+.auth-brand .mk{width:44px;height:44px;flex:0 0 44px;border-radius:12px;background:var(--accent-soft);color:var(--accent);
+  display:flex;align-items:center;justify-content:center}
+.auth-brand .brand-txt{min-width:0}
+.auth-title{font-size:18px;font-weight:800;margin:0;line-height:1.35}
+.auth-sub{font-size:12.5px;color:var(--muted);margin:3px 0 0}
+.auth-card label.f{display:block;margin-bottom:12px}
+.auth-card label.f span{display:block;font-size:12.5px;font-weight:700;color:var(--muted);margin-bottom:5px}
+.auth-card input{width:100%;height:46px;border:1px solid var(--line-strong);border-radius:11px;padding:0 13px;
+  font-size:16px;font-family:inherit;background:#fbfcfb;color:var(--text)}
+.auth-card input:focus{outline:none;border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(13,122,99,.12)}
+.auth-err{display:none;background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:9px 12px;
+  font-size:13px;font-weight:600;margin-bottom:12px}
+.auth-btn{width:100%;height:48px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-size:16px;
+  font-weight:800;font-family:inherit;cursor:pointer}
+.auth-btn:active{background:var(--accent-dark)}
+.auth-btn[disabled]{opacity:.65}
+.auth-ghost{width:100%;height:46px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;color:var(--text);
+  font-size:14.5px;font-weight:700;font-family:inherit;cursor:pointer;margin-top:10px}
+.auth-note{font-size:11.5px;color:var(--muted);line-height:1.65;margin:14px 0 0;text-align:center}
+.auth-panel{text-align:center}
+.auth-panel .ico{width:62px;height:62px;border-radius:50%;margin:2px auto 14px;display:flex;align-items:center;
+  justify-content:center;background:var(--danger-soft);color:var(--danger)}
+.auth-panel .auth-title{font-size:18px}
+.auth-panel .auth-btn{margin-top:6px}
+
+.trialbar{position:fixed;top:0;left:0;right:0;z-index:70;height:34px;display:flex;align-items:center;gap:7px;
+  padding:0 12px;background:#fdf3e0;color:#7a4d00;font-size:12px;font-weight:700;
+  border-bottom:1px solid #f0d9ab;white-space:nowrap;overflow:hidden}
+.trialbar[hidden]{display:none}
+.trialbar b{font-variant-numeric:tabular-nums}
+#trialTxt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.has-trial .app{padding-top:34px}
+body.has-trial .sidebar{top:34px;height:calc(100vh - 34px)}
+body.has-trial .topbar{top:34px}
+body.has-warn .trialbar{top:var(--warnH)}
+body.has-warn.has-trial .app{padding-top:calc(var(--warnH) + 34px)}
+body.has-warn.has-trial .sidebar{top:calc(var(--warnH) + 34px);height:calc(100vh - var(--warnH) - 34px)}
+body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
+
+.user-chip{display:flex;align-items:center;gap:7px;background:#f2f5f3;border:1px solid var(--line);border-radius:20px;
+  padding:4px 11px 4px 5px;font-size:12.5px;font-weight:700;font-family:inherit;color:var(--text);cursor:pointer;max-width:210px}
+.user-chip .av{width:25px;height:25px;flex:0 0 25px;border-radius:50%;background:var(--accent);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800}
+.user-chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perm-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:6px 0 10px}
+.perm-grid label{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;
+  font-size:13px;background:#fbfcfb;cursor:pointer}
+.perm-grid input{width:17px;height:17px;flex:0 0 17px;margin:0}
+.user-row{display:flex;align-items:flex-start;gap:11px;padding:13px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.user-row:last-child{border-bottom:0}
+.user-row .uinfo{flex:1 1 210px;min-width:0}
+.user-row .uname{font-weight:800;font-size:14px}
+.user-row .umeta{font-size:11.5px;color:var(--muted);margin-top:2px}
+.user-row .uacts{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:20px;
+  background:#eef2f0;color:#4c5a54;margin:2px 3px 0 0}
+.chip.admin{background:var(--accent-soft);color:var(--accent-dark)}
+.chip.trial{background:#fdf3e0;color:#7a4d00}
+.chip.off{background:var(--danger-soft);color:var(--danger)}
+@media (max-width:900px){
+  .topbar{flex-wrap:wrap;row-gap:8px}
+  .topbar>div:first-child{flex:1 1 100%;min-width:0}
+  .topbar .spacer{display:none}
+  .topbar h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .user-chip{margin-inline-start:auto}
+}
+@media (max-width:640px){
+  .auth-card{padding:22px 17px 16px}
+  .perm-grid{grid-template-columns:1fr}
+  .user-chip{max-width:150px}
+  .user-chip .nm{max-width:96px}
+}
 </style>
 </head>
-<body>
+<body class="auth-pending">
+<div class="auth-screen" id="authScreen">
+  <div class="auth-card" id="authCard"></div>
+</div>
+<div class="trialbar" id="trialBar" hidden>
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 15px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+  <span id="trialTxt"></span>
+</div>
 <div class="warnbar" id="persistWarn" role="alert" hidden>
   <div class="wb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></div>
   <div class="wb-txt"><b>البيانات مش بتتحفظ على المتصفح ده.</b> مفيش تخزين دائم على الجهاز، فأي بيع أو تعديل ممكن يضيع أول ما تقفل الصفحة. اضغط «حفظ نسخة» قبل ما تقفل، وافتح الملف في Chrome أو Edge.</div>
@@ -608,6 +698,10 @@ body.is-locked .mgr-only{display:none!important}
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
         <span>نسخة احتياطية</span>
       </button>
+      <button class="nav-item" data-view="users">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20"/><circle cx="9" cy="7" r="3.4"/><path d="M17 4.3a3.4 3.4 0 0 1 0 6.4M22 20v-1.5a4 4 0 0 0-3-3.8"/><path d="M15.5 10.5h5"/></svg>
+        <span>المستخدمون</span>
+      </button>
     </nav>
     <div class="side-foot">
       <div>البيانات محفوظة على هذا الجهاز</div>
@@ -623,6 +717,9 @@ body.is-locked .mgr-only{display:none!important}
         <div class="sub" id="pageSub">بيع سريع بالباركود أو بالبحث</div>
       </div>
       <div class="spacer"></div>
+      <button class="user-chip" id="userChip" data-action="userMenu" title="حسابك">
+        <span class="av" id="userAv">؟</span><span class="nm" id="userName">—</span>
+      </button>
       <button class="btn btn-sm btn-soft" data-action="lockToggle" title="قفل شاشات المدير (وضع الكاشير)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
         <span id="lockLabel">وضع الكاشير</span>
@@ -706,14 +803,14 @@ body.is-locked .mgr-only{display:none!important}
    ========================================================= */
 
 const DB_NAME = "supermarket_pos_v1";
-const STORES = ["products","sales","purchases","customers","suppliers","ledger","movements","returns","closes","supplierPays","shifts","settings","meta"];
+const STORES = ["products","sales","purchases","customers","suppliers","ledger","movements","returns","closes","supplierPays","shifts","users","settings","meta"];
 let _db = null, _ls = false;
 
 function openIDB(){
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) return reject(new Error("no-indexeddb"));
     let req;
-    try { req = indexedDB.open(DB_NAME, 8); } catch(e){ return reject(e); }
+    try { req = indexedDB.open(DB_NAME, 9); } catch(e){ return reject(e); }
     req.onupgradeneeded = e => {
       const db = e.target.result;
       STORES.forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: "id" }); });
@@ -1254,6 +1351,473 @@ document.addEventListener("keydown", ev => {
   }
 });
 
+/* ================= الدخول والمستخدمين والصلاحيات =================
+   كل حاجة محلية على الجهاز: المستخدمين متخزنين في نفس قاعدة البيانات،
+   وكلمة السر بتتخزن مشفرة (SHA-256 مع ملح)، مش نص صريح. */
+
+const PERM_LABELS = {
+  pos: "الكاشير", products: "المنتجات", invoice: "الفاتورة", purchases: "المشتريات",
+  stock: "المخزون", people: "العملاء والموردون", reports: "التقارير",
+  close: "تقفيل اليوم", shift: "تسليم الشفت", backup: "نسخة احتياطية"
+};
+const ALL_PERMS = Object.keys(PERM_LABELS);
+const CASHIER_DEFAULT = ["pos", "invoice"];
+const SESSION_KEY = "smpos_session_v1";
+const TRIAL_HOURS = 24;
+const TRIAL_USER = "trial";
+const TRIAL_PASS = "trial";
+const AUTH = { user: null };
+S.users = [];
+
+/* ---------- SHA-256 ---------- */
+const SHA_K = [
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+];
+function utf8Bytes(str){
+  if (window.TextEncoder) return new TextEncoder().encode(str);
+  const s = unescape(encodeURIComponent(str));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+function sha256(msg){
+  const bytes = utf8Bytes(String(msg));
+  const l = bytes.length;
+  const total = (((l + 8) >> 6) + 1) << 6;
+  const buf = new Uint8Array(total);
+  buf.set(bytes);
+  buf[l] = 0x80;
+  const dv = new DataView(buf.buffer);
+  const bits = l * 8;
+  dv.setUint32(total - 8, Math.floor(bits / 4294967296), false);
+  dv.setUint32(total - 4, bits >>> 0, false);
+  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const w = new Uint32Array(64);
+  for (let i = 0; i < total; i += 64){
+    for (let t = 0; t < 16; t++) w[t] = dv.getUint32(i + t * 4, false);
+    for (let t = 16; t < 64; t++){
+      const x = w[t-15], y = w[t-2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[t] = (w[t-16] + s0 + w[t-7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let t = 0; t < 64; t++){
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA_K[t] + w[t]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+function randomSalt(){
+  const a = new Uint8Array(8);
+  if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
+  else for (let i = 0; i < 8; i++) a[i] = Math.floor(Math.random() * 256);
+  return Array.from(a).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function hashPass(pw, salt){
+  let h = sha256(salt + ":" + String(pw));
+  for (let i = 0; i < 1200; i++) h = sha256(h + "|" + salt);
+  return h;
+}
+
+/* ---------- قراءة المستخدمين ---------- */
+async function usersAll(){
+  try { return (await Store.all("users")) || []; } catch (e){ return []; }
+}
+function userByName(list, name){
+  const n = String(name || "").trim().toLowerCase();
+  return list.find(u => String(u.username || "").toLowerCase() === n) || null;
+}
+function isAdmin(u){ return !!u && u.role === "admin"; }
+function isTrialUser(u){ return !!u && !!u.trialUntil; }
+function trialLeftMs(u){ return isTrialUser(u) ? (Number(u.trialUntil) - Date.now()) : Infinity; }
+function trialLeftText(u){
+  const ms = trialLeftMs(u);
+  if (ms <= 0) return "خلصت";
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
+  return h > 0 ? (h + " ساعة و " + m + " دقيقة") : (m + " دقيقة");
+}
+function permsOf(u){
+  if (!u) return [];
+  if (isAdmin(u)) return ALL_PERMS.slice();
+  return (u.perms || []).slice();
+}
+function canOpen(viewName){
+  const u = AUTH.user;
+  if (!u) return true;                    /* قبل الدخول: الشاشة مخفية أصلًا */
+  if (viewName === "users") return isAdmin(u) || isTrialUser(u);
+  return permsOf(u).indexOf(viewName) >= 0;
+}
+function firstAllowed(){
+  const order = ["pos","products","invoice","purchases","stock","people","reports","close","shift","backup"];
+  return order.find(v => canOpen(v)) || "pos";
+}
+function activeAdmins(){ return S.users.filter(u => isAdmin(u) && u.active !== false); }
+
+/* ---------- إنشاء الحسابات الافتراضية أول مرة ---------- */
+async function ensureDefaultUsers(){
+  let users = await usersAll();
+  if (users.length) return users;
+  const now = Date.now();
+  const admin = {
+    id: "u_admin", name: "رضا (مدير المحل)", username: "reda",
+    salt: randomSalt(), role: "admin", perms: ALL_PERMS.slice(), active: true,
+    trialUntil: null, createdAt: now, builtin: true
+  };
+  admin.hash = hashPass("pos2026", admin.salt);
+  const trial = {
+    id: "u_trial", name: "حساب التجربة", username: TRIAL_USER,
+    salt: randomSalt(), role: "cashier", perms: ALL_PERMS.slice(), active: true,
+    trialUntil: now + TRIAL_HOURS * 3600000, createdAt: now, builtin: true
+  };
+  trial.hash = hashPass(TRIAL_PASS, trial.salt);
+  await Store.put("users", admin);
+  await Store.put("users", trial);
+  return [admin, trial];
+}
+
+/* ---------- الدخول والخروج ---------- */
+async function doLogin(username, password){
+  const users = await usersAll();
+  const u = userByName(users, username);
+  const bad = { ok: false, reason: "اسم المستخدم أو كلمة السر مش مظبوط" };
+  if (!u) return bad;
+  if (u.active === false) return { ok: false, reason: "الحساب ده موقوف. كلم مدير المحل." };
+  if (u.hash !== hashPass(password, u.salt)) return bad;
+  if (isTrialUser(u) && trialLeftMs(u) <= 0) return { ok: false, expired: true };
+  u.lastLoginAt = Date.now();
+  await Store.put("users", u);
+  return { ok: true, user: u };
+}
+function saveSession(u){
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ id: u.id, at: Date.now() })); } catch (e){}
+}
+function clearSession(){
+  try { localStorage.removeItem(SESSION_KEY); } catch (e){}
+}
+
+/* ---------- شاشة الدخول ---------- */
+function loginHTML(){
+  return `
+    <div class="auth-brand">
+      <div class="mk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-1.5 11a2 2 0 0 1-2 1.8H6.5a2 2 0 0 1-2-1.8L3 9z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg></div>
+      <div class="brand-txt">
+        <h2 class="auth-title">${esc(S.settings.shopName || "نظام إدارة المحل")}</h2>
+        <div class="auth-sub">ادخل باسم المستخدم وكلمة السر</div>
+      </div>
+    </div>
+    <div class="auth-err" id="authErr"></div>
+    <label class="f"><span>اسم المستخدم</span>
+      <input id="authUser" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></label>
+    <label class="f"><span>كلمة السر</span>
+      <input id="authPass" type="password" autocomplete="current-password" data-enter="authGo"></label>
+    <button class="auth-btn" data-action="authGo">دخول</button>
+    <button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل مجانًا</button>
+    <div class="auth-note">حساب التجربة بيفتح كل شاشات البرنامج ٢٤ ساعة من أول فتح على الجهاز ده، وبعدها بيقفل لوحده.</div>`;
+}
+function expiredHTML(){
+  return `
+    <div class="auth-panel">
+      <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg></div>
+      <h2 class="auth-title">خلصت مدة النسخة التجريبية</h2>
+      <p class="auth-sub" style="margin:9px 0 18px;line-height:1.7">التجربة شغالة ٢٤ ساعة من أول فتح للبرنامج على الجهاز ده، والوقت خلص. البيانات اللي جربت بيها لسه محفوظة ومش هتتمسح.</p>
+      <button class="auth-btn" data-action="authBack">دخول بحساب</button>
+      <div class="auth-note">لو عايز النسخة الكاملة، كلم اللي باعلك البرنامج.</div>
+    </div>`;
+}
+function showAuth(mode){
+  AUTH.user = null;
+  document.body.classList.add("auth-pending");
+  document.body.classList.remove("has-trial");
+  const bar = document.getElementById("trialBar");
+  if (bar) bar.hidden = true;
+  const card = document.getElementById("authCard");
+  if (!card) return;
+  card.innerHTML = (mode === "expired") ? expiredHTML() : loginHTML();
+  const first = document.getElementById("authUser");
+  if (first) setTimeout(() => { try { first.focus(); } catch (e){} }, 150);
+}
+function endTrialSession(){
+  clearSession();
+  showAuth("expired");
+}
+async function submitLogin(username, password){
+  const btn = document.querySelector("#authCard .auth-btn");
+  if (btn){ btn.disabled = true; btn.textContent = "لحظة…"; }
+  let r;
+  try { r = await doLogin(username, password); }
+  catch (e){ r = { ok: false, reason: "حصلت مشكلة في القراءة. جرّب تاني." }; }
+  if (btn){ btn.disabled = false; btn.textContent = "دخول"; }
+  if (r.ok){
+    AUTH.user = r.user;
+    S.users = await usersAll();
+    saveSession(r.user);
+    enterApp();
+    return;
+  }
+  if (r.expired){ showAuth("expired"); return; }
+  const e = document.getElementById("authErr");
+  if (e){ e.textContent = r.reason || "مش قادر أدخلك"; e.style.display = "block"; }
+  const pw = document.getElementById("authPass");
+  if (pw){ pw.value = ""; try { pw.focus(); } catch (err){} }
+}
+ACTIONS.authGo = () => {
+  const u = (document.getElementById("authUser") || {}).value || "";
+  const p = (document.getElementById("authPass") || {}).value || "";
+  return submitLogin(u, p);
+};
+ENTERS.authGo = () => ACTIONS.authGo();
+ACTIONS.trialGo = () => submitLogin(TRIAL_USER, TRIAL_PASS);
+ACTIONS.authBack = () => showAuth("login");
+
+function enterApp(){
+  document.body.classList.remove("auth-pending");
+  paintUserChip();
+  paintTrialBar();
+  renderNav();
+  applyPrintSize();
+  tickClock();
+  go(firstAllowed());
+  if (S.needSetup) showSetup();
+}
+
+function paintUserChip(){
+  const u = AUTH.user;
+  if (!u) return;
+  const nm = document.getElementById("userName"), av = document.getElementById("userAv");
+  if (nm) nm.textContent = u.name + (isAdmin(u) ? " · مدير" : "");
+  if (av) av.textContent = String(u.name || "?").trim().charAt(0);
+}
+function paintTrialBar(){
+  const bar = document.getElementById("trialBar");
+  if (!bar) return;
+  const u = AUTH.user;
+  const on = !!u && isTrialUser(u) && trialLeftMs(u) > 0;
+  document.body.classList.toggle("has-trial", on);
+  bar.hidden = !on;
+  if (!on) return;
+  const txt = document.getElementById("trialTxt");
+  const ms = trialLeftMs(u);
+  const hh = Math.floor(ms / 3600000), mm = pad(Math.floor((ms % 3600000) / 60000));
+  if (txt) txt.innerHTML = "نسخة تجريبية · باقي <b>" + hh + ":" + mm + "</b> ساعة";
+}
+function authTick(){
+  const u = AUTH.user;
+  if (!u) return;
+  if (isTrialUser(u)){
+    if (trialLeftMs(u) <= 0){ endTrialSession(); return; }
+    paintTrialBar();
+  }
+}
+setInterval(authTick, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) authTick(); });
+
+ACTIONS.userMenu = () => {
+  const u = AUTH.user;
+  if (!u) return;
+  openModal("حسابك", `
+    <div class="row" style="gap:11px;align-items:center;margin-bottom:12px">
+      <span class="user-chip" style="pointer-events:none;max-width:none"><span class="av">${esc(String(u.name || "?").charAt(0))}</span><span class="nm">${esc(u.name)}</span></span>
+      <div><div class="small bold mono">${esc(u.username)}</div><div class="small muted">${isAdmin(u) ? "مدير — كل الصلاحيات" : "كاشير"}</div></div>
+    </div>
+    ${isTrialUser(u) ? `<div class="help" style="margin:0 0 10px">نسخة تجريبية — فاضل ${esc(trialLeftText(u))}.</div>` : ""}
+    <div class="help" style="margin:0 0 4px">الشاشات المسموح لك بيها:</div>
+    <div style="margin-bottom:6px">${permsOf(u).map(k => `<span class="chip">${esc(PERM_LABELS[k] || k)}</span>`).join("") || `<span class="chip off">مفيش</span>`}</div>
+    <div class="help">الصلاحيات دي بتتظبط من شاشة «المستخدمون».</div>`,
+    `${(isAdmin(u) || isTrialUser(u)) ? `<button class="btn btn-primary" data-action="usersOpen">المستخدمون والصلاحيات</button>` : ""}
+     <button class="btn" data-action="myPassOpen">تغيير كلمة سري</button>
+     <button class="btn btn-danger" data-action="logout">خروج</button>`);
+};
+ACTIONS.usersOpen = () => { closeModal(); go("users"); };
+ACTIONS.myPassOpen = () => { closeModal(); openPassForm(AUTH.user, true); };
+ACTIONS.logout = () => {
+  openModal("خروج من الحساب", `<div class="help">هترجع لشاشة الدخول. البيانات بتفضل على الجهاز زي ما هي.</div>`,
+    `<button class="btn btn-primary" data-action="logoutNow">خروج</button>
+     <button class="btn" data-action="closeModal">إلغاء</button>`);
+};
+ACTIONS.logoutNow = () => { closeModal(); clearSession(); showAuth("login"); };
+
+/* ---------- شاشة المستخدمين ---------- */
+function userRowHTML(u){
+  const me = AUTH.user && AUTH.user.id === u.id;
+  const admin = isAdmin(AUTH.user);
+  const chips = [];
+  chips.push(isAdmin(u) ? `<span class="chip admin">مدير</span>` : `<span class="chip">كاشير</span>`);
+  if (isTrialUser(u)) chips.push(`<span class="chip trial">تجربة · فاضل ${esc(trialLeftText(u))}</span>`);
+  if (u.active === false) chips.push(`<span class="chip off">موقوف</span>`);
+  const perms = isAdmin(u) ? ALL_PERMS : (u.perms || []);
+  return `
+    <div class="user-row">
+      <span class="user-chip" style="pointer-events:none;max-width:none;padding:4px 10px 4px 4px"><span class="av">${esc(String(u.name || "?").charAt(0))}</span></span>
+      <div class="uinfo">
+        <div class="uname">${esc(u.name)}${me ? ` <span class="chip">إنت</span>` : ""}</div>
+        <div class="umeta mono">${esc(u.username)}</div>
+        <div style="margin-top:3px">${chips.join("")}</div>
+        <div class="umeta">${perms.map(k => `<span class="chip">${esc(PERM_LABELS[k] || k)}</span>`).join("")}</div>
+      </div>
+      ${admin ? `<div class="uacts">
+        <button class="btn btn-sm" data-action="userEdit" data-id="${u.id}">تعديل</button>
+        <button class="btn btn-sm" data-action="passOpen" data-id="${u.id}">كلمة سر</button>
+        ${isTrialUser(u) ? `<button class="btn btn-sm" data-action="trialRenew" data-id="${u.id}">+ يوم</button>` : ""}
+        ${me ? "" : `<button class="btn btn-sm" data-action="userToggle" data-id="${u.id}">${u.active === false ? "تشغيل" : "إيقاف"}</button>`}
+        ${(me || u.builtin) ? "" : `<button class="btn btn-sm btn-danger" data-action="userDel" data-id="${u.id}">مسح</button>`}
+      </div>` : ""}
+    </div>`;
+}
+function renderUsers(){
+  const admin = isAdmin(AUTH.user);
+  const users = (S.users || []).slice().sort((a, b) => {
+    const r = (x) => isAdmin(x) ? 0 : (isTrialUser(x) ? 2 : 1);
+    return r(a) - r(b);
+  });
+  view.innerHTML = `
+    <div class="card card-pad">
+      <div class="row-between" style="gap:10px;flex-wrap:wrap;align-items:flex-start">
+        <div style="min-width:0">
+          <div class="section-title" style="margin:0">المستخدمون</div>
+          <div class="help" style="margin:5px 0 0">كل واحد بيدخل باسمه وكلمة سره، وبيشوف الشاشات المسموح له بيها بس.</div>
+        </div>
+        ${admin ? `<button class="btn btn-primary" data-action="userNew">+ مستخدم جديد</button>`
+                : `<span class="badge">عرض بس — نسخة تجريبية</span>`}
+      </div>
+      <div style="margin-top:10px">${users.map(userRowHTML).join("")}</div>
+    </div>
+
+    <div class="card card-pad" style="margin-top:16px">
+      <div class="section-title">حسابك</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" data-action="myPassOpen">تغيير كلمة سري</button>
+        <button class="btn btn-sm" data-action="logout">خروج من الحساب</button>
+      </div>
+      <div class="divider"></div>
+      <div class="section-title" style="font-size:13.5px">النسخة التجريبية</div>
+      <div class="help" style="margin:0">حساب التجربة بيفتح كل الشاشات لمدة ${TRIAL_HOURS} ساعة من أول فتح للبرنامج على الجهاز. لما الوقت يخلص البرنامج بيقفل بشاشة واضحة، وأي حد يقدر يدخل بحسابه. ${admin ? "زرار «+ يوم» جنب حساب التجربة بيجدد له ٢٤ ساعة لو عايز تعرض البرنامج لحد." : ""}</div>
+    </div>`;
+}
+
+/* ---------- إضافة وتعديل المستخدمين ---------- */
+function openUserForm(u){
+  const isNew = !u;
+  const perms = u ? (isAdmin(u) ? ALL_PERMS : (u.perms || [])) : CASHIER_DEFAULT;
+  openModal(isNew ? "مستخدم جديد" : "تعديل مستخدم", `
+    <label class="field"><span>الاسم</span>
+      <input class="input" id="u_name" value="${esc(u ? u.name : "")}" placeholder="مثال: محمد الكاشير"></label>
+    <label class="field"><span>اسم المستخدم (اللي بيدخل بيه)</span>
+      <input class="input mono" id="u_user" value="${esc(u ? u.username : "")}" placeholder="mohamed" autocapitalize="none" spellcheck="false"></label>
+    <label class="field"><span>${isNew ? "كلمة السر" : "كلمة سر جديدة (سيبه فاضي لو مش هتغيرها)"}</span>
+      <input class="input mono" id="u_pass" type="password" autocomplete="off" placeholder="${isNew ? "٤ حروف أو أرقام على الأقل" : "من غير تغيير"}"></label>
+    <label class="field"><span>النوع</span>
+      <select class="input" id="u_role">
+        <option value="cashier"${(u && isAdmin(u)) ? "" : " selected"}>كاشير — صلاحيات محددة</option>
+        <option value="admin"${(u && isAdmin(u)) ? " selected" : ""}>مدير — كل حاجة + إدارة المستخدمين</option>
+      </select></label>
+    <div class="section-title" style="font-size:13.5px;margin:10px 0 2px">الشاشات المسموح بها</div>
+    <div class="perm-grid" id="u_perms">
+      ${ALL_PERMS.map(k => `<label><input type="checkbox" value="${k}"${perms.indexOf(k) >= 0 ? " checked" : ""}><span>${PERM_LABELS[k]}</span></label>`).join("")}
+    </div>
+    <div class="help">المدير بيفتح كل الشاشات تلقائيًا مهما كانت الاختيارات.</div>`,
+    `<button class="btn btn-primary" data-action="userSave" data-id="${u ? u.id : ""}">حفظ</button>
+     <button class="btn" data-action="closeModal">إلغاء</button>`);
+}
+ACTIONS.userNew = () => openUserForm(null);
+ACTIONS.userEdit = d => { const u = S.users.find(x => x.id === d.id); if (u) openUserForm(u); };
+ACTIONS.userSave = async d => {
+  const g = id => String((document.getElementById(id) || {}).value || "").trim();
+  const name = g("u_name"), uname = g("u_user").toLowerCase(), pass = g("u_pass"), role = g("u_role");
+  const perms = Array.from(document.querySelectorAll("#u_perms input:checked")).map(x => x.value);
+  const existing = d.id ? S.users.find(u => u.id === d.id) : null;
+  if (!name) return toast("اكتب اسم المستخدم", "err");
+  if (!/^[a-z0-9._-]{3,20}$/.test(uname)) return toast("اسم الدخول من ٣ لـ ٢٠ حرف إنجليزي أو رقم", "err");
+  if (S.users.some(u => u.username.toLowerCase() === uname && (!existing || u.id !== existing.id)))
+    return toast("اسم الدخول ده مستخدم بالفعل", "err");
+  if ((!existing || pass) && pass.length < 4) return toast("كلمة السر ٤ حروف على الأقل", "err");
+  if (role !== "admin" && !perms.length) return toast("اختار شاشة واحدة على الأقل", "err");
+  if (existing && isAdmin(existing) && role !== "admin" && activeAdmins().length <= 1)
+    return toast("لازم يفضل مدير واحد على الأقل", "err");
+  const rec = existing
+    ? Object.assign({}, existing)
+    : { id: "u_" + uid(), createdAt: Date.now(), active: true, trialUntil: null, salt: randomSalt() };
+  rec.name = name; rec.username = uname; rec.role = role; rec.perms = perms;
+  if (pass){ rec.salt = rec.salt || randomSalt(); rec.hash = hashPass(pass, rec.salt); }
+  await Store.put("users", rec);
+  S.users = await usersAll();
+  if (AUTH.user && AUTH.user.id === rec.id) AUTH.user = rec;
+  closeModal(); renderUsers(); paintUserChip(); renderNav();
+  toast(existing ? "اتعدل المستخدم" : "اتضاف المستخدم");
+};
+function openPassForm(u, self){
+  openModal(self ? "تغيير كلمة السر" : "كلمة سر جديدة", `
+    ${self ? `<label class="field"><span>كلمة السر الحالية</span><input class="input mono" id="pw_old" type="password" autocomplete="off"></label>` : `<div class="help" style="margin:0 0 12px">كلمة سر جديدة لـ «${esc(u.name)}».</div>`}
+    <label class="field"><span>كلمة السر الجديدة</span><input class="input mono" id="pw_new" type="password" autocomplete="off"></label>
+    <label class="field"><span>تأكيد كلمة السر</span><input class="input mono" id="pw_new2" type="password" autocomplete="off"></label>
+    <div class="help">٤ حروف أو أرقام على الأقل.</div>`,
+    `<button class="btn btn-primary" data-action="passSave" data-id="${u.id}" data-self="${self ? 1 : 0}">حفظ</button>
+     <button class="btn" data-action="closeModal">إلغاء</button>`);
+}
+ACTIONS.passOpen = d => { const u = S.users.find(x => x.id === d.id); if (u) openPassForm(u, false); };
+ACTIONS.passSave = async d => {
+  const g = id => String((document.getElementById(id) || {}).value || "");
+  const u = S.users.find(x => x.id === d.id);
+  if (!u) return;
+  if (String(d.self) === "1" && hashPass(g("pw_old"), u.salt) !== u.hash)
+    return toast("كلمة السر الحالية غلط", "err");
+  const a = g("pw_new"), b = g("pw_new2");
+  if (a.length < 4) return toast("كلمة السر ٤ حروف على الأقل", "err");
+  if (a !== b) return toast("الكلمتين مش زي بعض", "err");
+  const rec = Object.assign({}, u, { salt: randomSalt() });
+  rec.hash = hashPass(a, rec.salt);
+  await Store.put("users", rec);
+  S.users = await usersAll();
+  if (AUTH.user && AUTH.user.id === rec.id) AUTH.user = rec;
+  closeModal(); renderUsers(); paintUserChip();
+  toast("اتغيرت كلمة السر");
+};
+ACTIONS.userToggle = async d => {
+  const u = S.users.find(x => x.id === d.id);
+  if (!u) return;
+  if (AUTH.user && AUTH.user.id === u.id) return toast("مش ممكن توقف حسابك إنت", "err");
+  if (u.active !== false && isAdmin(u) && activeAdmins().length <= 1) return toast("لازم يفضل مدير واحد شغال", "err");
+  await Store.put("users", Object.assign({}, u, { active: u.active === false }));
+  S.users = await usersAll(); renderUsers();
+  toast(u.active === false ? "اتشغل الحساب" : "اتوقف الحساب");
+};
+ACTIONS.userDel = d => {
+  const u = S.users.find(x => x.id === d.id);
+  if (!u) return;
+  if (AUTH.user && AUTH.user.id === u.id) return toast("مش ممكن تمسح حسابك إنت", "err");
+  if (isAdmin(u) && activeAdmins().length <= 1) return toast("لازم يفضل مدير واحد على الأقل", "err");
+  openModal("مسح مستخدم", `<div class="help">هتمسح «${esc(u.name)}» نهائيًا من البرنامج. بيانات المحل مش هتتأثر.</div>`,
+    `<button class="btn btn-danger" data-action="userDelYes" data-id="${u.id}">امسح</button>
+     <button class="btn" data-action="closeModal">إلغاء</button>`);
+};
+ACTIONS.userDelYes = async d => {
+  await Store.del("users", d.id);
+  S.users = await usersAll();
+  closeModal(); renderUsers(); toast("اتمسح المستخدم");
+};
+ACTIONS.trialRenew = async d => {
+  const u = S.users.find(x => x.id === d.id);
+  if (!u) return;
+  await Store.put("users", Object.assign({}, u, { trialUntil: Date.now() + TRIAL_HOURS * 3600000, active: true }));
+  S.users = await usersAll(); renderUsers();
+  toast("اتجددت التجربة ٢٤ ساعة");
+};
+
 /* ================= navigation ================= */
 const PAGES = {
   pos:       { title: "الكاشير", sub: "بيع سريع بالباركود أو بالبحث", render: renderPOS },
@@ -1265,11 +1829,13 @@ const PAGES = {
   reports:   { title: "التقارير", sub: "المبيعات والأرباح والأصناف الأكثر بيعاً", render: renderReports },
   close:     { title: "تقفيل اليوم", sub: "مطابقة درج النقدية آخر اليوم", render: renderClose },
   shift:     { title: "تسليم الشفت", sub: "تسليم الكاشير للي بعده: الدرج والمحافظ والآجل", render: renderShift },
-  backup:    { title: "نسخة احتياطية", sub: "تصدير واستيراد كل البيانات", render: renderBackup }
+  backup:    { title: "نسخة احتياطية", sub: "تصدير واستيراد كل البيانات", render: renderBackup },
+  users:     { title: "المستخدمون والصلاحيات", sub: "مين يدخل البرنامج، وإيه اللي يقدر يفتحه", render: renderUsers }
 };
 
 function go(name){
   if (!PAGES[name]) name = "pos";
+  if (!canOpen(name)){ toast("الحساب ده مش مسموح له يفتح الشاشة دي", "err"); name = firstAllowed(); }
   if (S.locked && MANAGER_VIEWS.indexOf(name) >= 0){
     askPin("الشاشة دي للمدير. اكتب رقم PIN عشان تفتحها", () => { S.locked = false; renderNav(); go(name); });
     return;
@@ -1305,7 +1871,7 @@ function renderNav(){
   $$(".nav-item").forEach(b => {
     b.onclick = () => go(b.dataset.view);
     const mgr = MANAGER_VIEWS.indexOf(b.dataset.view) >= 0;
-    b.style.display = (S.locked && mgr) ? "none" : "";
+    b.style.display = ((S.locked && mgr) || !canOpen(b.dataset.view)) ? "none" : "";
   });
   document.body.classList.toggle("is-locked", !!S.locked);
   const ll = document.getElementById("lockLabel");
@@ -5271,6 +5837,16 @@ function renderBackup(){
     </div>
 
     <div class="card card-pad" style="margin-top:16px">
+      <div class="row-between" style="gap:10px;flex-wrap:wrap">
+        <div style="min-width:0">
+          <div class="section-title" style="margin:0">المستخدمون والصلاحيات</div>
+          <div class="help" style="margin:5px 0 0">مين بيدخل البرنامج، وكلمة سر كل واحد، وإيه الشاشات اللي يقدر يفتحها.</div>
+        </div>
+        <button class="btn" data-action="usersOpen">فتح شاشة المستخدمين</button>
+      </div>
+    </div>
+
+    <div class="card card-pad" style="margin-top:16px">
       <div class="section-title">طرق الدفع والعمولات (إعداداتك أنت)</div>
       <p class="help" style="margin-top:0">الأرقام اللي تحت دي مجرد بداية من كلامك، مش أسعار رسمية. الشركات بتغيّر عمولاتها، راجعها بنفسك وعدّلها هنا في أي وقت. «عمولة العميل» بتتحصّل منه مع العملية، و«عمولة المزود» بتتخصم منك وبتتخصم من الربح.</p>
       ${payMethods().map(m => `
@@ -5556,6 +6132,24 @@ document.addEventListener("keydown", e => {
   if (e.key === "F2"){ const s = document.getElementById("scanInput"); if (s){ e.preventDefault(); s.focus(); } }
 });
 
+async function bootAuth(){
+  await ensureDefaultUsers();
+  S.users = await usersAll();
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e){ s = null; }
+  if (s && s.id){
+    const u = S.users.find(x => x.id === s.id);
+    if (u && u.active !== false){
+      if (isTrialUser(u) && trialLeftMs(u) <= 0){ clearSession(); showAuth("expired"); return false; }
+      AUTH.user = u;
+      return true;
+    }
+    clearSession();
+  }
+  showAuth("login");
+  return false;
+}
+
 (async function boot(){
   try {
     await Store.init();
@@ -5566,11 +6160,11 @@ document.addEventListener("keydown", e => {
     document.getElementById("view").innerHTML = `<div class="card card-pad"><b>مشكلة في تحميل البيانات:</b> ${esc(e.message || e)}</div>`;
     return;
   }
-  renderNav();
-  applyPrintSize();
-  tickClock();
-  go("pos");
-  if (S.needSetup) showSetup();
+  let logged = false;
+  try { logged = await bootAuth(); }
+  catch (e){ logged = false; }
+  if (!logged) return;
+  enterApp();
 })();
 </script>
 <script>
