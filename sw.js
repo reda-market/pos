@@ -1,7 +1,7 @@
 /* سوبر ماركت الأمانة - عامل الخدمة
    مع كل بناء جديد: غيّر VERSION و BUILD. الاتنين بيدخلوا في اسم الكاش،
    والتطبيق بيقرا الاسم من هنا (مش من نسخة تانية في الملف) عشان ما يحصلش تعارض. */
-const VERSION = "v7";
+const VERSION = "v8";
 const BUILD = "2026-12-28";
 const CACHE = "amanah-pos-" + VERSION + "-" + BUILD;
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
@@ -52,18 +52,50 @@ self.addEventListener("activate", event => {
 });
 
 /* التطبيق بيسأل: إنت شغال بنسخة إيه؟ الرد هو اللي بيتعرض في شاشة «نسخة احتياطية». */
+/* لون شريط الحالة في الـ manifest بيتبع لون البرنامج اللي اختاره المستخدم:
+   الصفحة بتبعت اللون هنا، وإحنا بنقدّمه مع نفس الـ manifest. */
+let THEME_COLOR = "#0d7a63";
+
 self.addEventListener("message", event => {
   const d = event.data || {};
   if (d.type === "build-info" && event.ports && event.ports[0]) {
     event.ports[0].postMessage({ cache: CACHE, version: VERSION, build: BUILD });
   }
+  if (d.type === "theme-color" && typeof d.color === "string" && /^#[0-9a-fA-F]{6}$/.test(d.color)) {
+    THEME_COLOR = d.color;
+  }
 });
+
+async function manifestWithTheme(req) {
+  try {
+    const cache = await caches.open(CACHE);
+    let res = await cache.match(req);
+    if (!res) res = await fetch(req);
+    if (!res || !res.ok) throw new Error("no manifest");
+    const data = await res.clone().json();
+    data.theme_color = THEME_COLOR;
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "Content-Type": "application/manifest+json; charset=utf-8" }
+    });
+  } catch (e) {
+    return fetch(req).catch(() => new Response("{}", {
+      status: 200,
+      headers: { "Content-Type": "application/manifest+json; charset=utf-8" }
+    }));
+  }
+}
 
 self.addEventListener("fetch", event => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.endsWith("/manifest.json")) {
+    event.respondWith(manifestWithTheme(req));
+    return;
+  }
 
   if (req.mode === "navigate") {
     event.respondWith(navFirst(req));
