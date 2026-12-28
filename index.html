@@ -1459,7 +1459,7 @@ function permsOf(u){
 }
 function canOpen(viewName){
   const u = AUTH.user;
-  if (!u) return true;                    /* قبل الدخول: الشاشة مخفية أصلًا */
+  if (!u) return false;                   /* مفيش حد داخل: مفيش صلاحيات */
   if (viewName === "users") return isAdmin(u) || isTrialUser(u);
   return permsOf(u).indexOf(viewName) >= 0;
 }
@@ -1835,7 +1835,10 @@ const PAGES = {
 
 function go(name){
   if (!PAGES[name]) name = "pos";
-  if (!canOpen(name)){ toast("الحساب ده مش مسموح له يفتح الشاشة دي", "err"); name = firstAllowed(); }
+  if (!canOpen(name)){
+    if (AUTH.user) toast("الحساب ده مش مسموح له يفتح الشاشة دي", "err");
+    name = firstAllowed();
+  }
   if (S.locked && MANAGER_VIEWS.indexOf(name) >= 0){
     askPin("الشاشة دي للمدير. اكتب رقم PIN عشان تفتحها", () => { S.locked = false; renderNav(); go(name); });
     return;
@@ -5979,6 +5982,7 @@ ACTIONS.exportJSON = async () => {
 ACTIONS.quickBackup = async () => { await exportBackupFile(); };
 
 async function exportBackupFile(){
+  if (!canOpen("backup")){ toast("الحساب ده مش مسموح له يطلع نسخة من البيانات", "err"); return; }
   const data = backupPayload();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
