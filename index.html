@@ -2325,7 +2325,16 @@ function cartHTML(){
         <label class="field" style="margin:8px 0 0">
           <span>العميل (يُضاف المبلغ على حسابه)</span>
           <select class="input input-sm" data-change="cartCustomer">${custOptions}</select>
-        </label>` : ""}
+        </label>
+        <button class="link-btn" data-action="cartCustomerNew" style="font-size:12.5px;margin-top:4px;align-self:flex-start">+ عميل جديد</button>
+        ${showCartNewCustomer ? `<div style="margin-top:6px">
+          <input class="input input-sm" id="cartNewCustomerName" placeholder="اسم العميل الجديد" aria-label="اسم العميل الجديد">
+          <div class="row" style="gap:8px;margin-top:6px">
+            <button class="btn btn-sm btn-primary" data-action="cartCustomerSave">حفظ العميل</button>
+            <button class="link-btn" data-action="cartCustomerCancel" style="font-size:12px;color:var(--muted)">إلغاء</button>
+          </div>
+        </div>` : ""}
+      ` : ""}
 
       <button class="btn btn-primary btn-block checkout-btn" data-action="checkout">
         إتمام البيع · ${money(cartTotals().total)}
@@ -2566,9 +2575,22 @@ ACTIONS.payMode = d => {
   if (d.mode === "cash"){ const i = document.getElementById("cashInput"); if (i) i.focus(); }
 };
 CHANGES.cartCustomer = v => { S.customerId = v; };
+ACTIONS.cartCustomerNew = () => { showCartNewCustomer = true; renderCart(); };
+ACTIONS.cartCustomerCancel = () => { showCartNewCustomer = false; renderCart(); };
+ACTIONS.cartCustomerSave = async () => {
+  const name = String((document.getElementById("cartNewCustomerName") || {}).value || "").trim();
+  if (!name){ toast("اكتب اسم العميل", "err"); return; }
+  const customer = { id: "c_" + uid(), createdAt: Date.now(), name, phone: "", address: "", notes: "" };
+  try { await Store.put("customers", customer); }
+  catch (e){ toast("حصلت مشكلة في الحفظ: " + e.message, "err"); return; }
+  S.customers.push(customer); sortState();
+  S.customerId = customer.id; showCartNewCustomer = false;
+  renderCart(); renderNav();
+  toast("تمت إضافة العميل واختياره");
+};
 ACTIONS.checkout = () => { finishSale(); };
 ACTIONS.clearCart = () => {
-  S.cart = []; S.totalDiscount = 0; S.cashReceived = ""; S.customerId = ""; S.extras = []; S.serviceAmount = ""; S.feeOverride = ""; S.pfeeOverride = "";
+  S.cart = []; S.totalDiscount = 0; S.cashReceived = ""; S.customerId = ""; S.extras = []; S.serviceAmount = ""; S.feeOverride = ""; S.pfeeOverride = ""; showCartNewCustomer = false;
   renderCart();
 };
 ACTIONS.extraOpen = () => {
@@ -2649,7 +2671,7 @@ async function finishSale(){
   S.movements.sort((a, b) => b.ts - a.ts);
   S.lastReceipt = sale.id;
   S.invoiceSaleId = sale.id;
-  S.cart = []; S.cashReceived = ""; S.totalDiscount = 0; S.customerId = ""; S.payment = "cash"; S.search = "";
+  S.cart = []; S.cashReceived = ""; S.totalDiscount = 0; S.customerId = ""; S.payment = "cash"; S.search = ""; showCartNewCustomer = false;
   setCartOpen(false);
   render();
   showReceiptModal(sale);
@@ -4251,6 +4273,7 @@ ACTIONS.printLabels = d => {
 
 
 
+let showCartNewCustomer = false;
 let purchaseDraft = null;
 
 function renderPurchases(){
@@ -4313,7 +4336,7 @@ ACTIONS.viewPurchase = d => {
 };
 
 ACTIONS.newPurchase = () => {
-  purchaseDraft = { supplierId: (S.suppliers[0] || {}).id || "", items: [], notes: "", payMode: "cash" };
+  purchaseDraft = { supplierId: (S.suppliers[0] || {}).id || "", items: [], notes: "", payMode: "cash", showSupplier: false };
   drawPurchaseModal();
 };
 
@@ -4324,11 +4347,21 @@ function drawPurchaseModal(){
     .map(p => `<option value="${p.id}">${esc(p.name)} — ${esc(p.unit)}</option>`).join("");
   const body = `
     <div class="form-grid">
-      <label class="field"><span>المورد</span>
+      <div class="field">
+        <div class="small muted" style="margin-bottom:5px">المورد</div>
         <select class="input" data-change="puSupplier">
           <option value="">— اختر المورد —</option>
           ${S.suppliers.map(s => `<option value="${s.id}" ${d.supplierId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
-        </select></label>
+        </select>
+        <button class="link-btn" data-action="puSupplierNew" style="font-size:12.5px;margin-top:5px">+ مورد جديد</button>
+        ${d.showSupplier ? `<div style="margin-top:6px">
+          <input class="input input-sm" id="puNewSupplierName" placeholder="اسم المورد الجديد" aria-label="اسم المورد الجديد">
+          <div class="row" style="gap:8px;margin-top:6px">
+            <button class="btn btn-sm btn-primary" data-action="puSupplierSave">حفظ المورد</button>
+            <button class="link-btn" data-action="puSupplierCancel" style="font-size:12px;color:var(--muted)">إلغاء</button>
+          </div>
+        </div>` : ""}
+      </div>
       <label class="field"><span>ملاحظات (اختياري)</span>
         <input class="input" id="puNotes" data-change="puNotes" value="${esc(d.notes)}" placeholder="رقم فاتورة المورد مثلاً"></label>
       <label class="field"><span>الدفع</span>
@@ -4369,6 +4402,19 @@ function drawPurchaseModal(){
 }
 
 CHANGES.puSupplier = v => { purchaseDraft.supplierId = v; };
+ACTIONS.puSupplierNew = () => { purchaseDraft.showSupplier = true; drawPurchaseModal(); };
+ACTIONS.puSupplierCancel = () => { purchaseDraft.showSupplier = false; drawPurchaseModal(); };
+ACTIONS.puSupplierSave = async () => {
+  const name = String((document.getElementById("puNewSupplierName") || {}).value || "").trim();
+  if (!name){ toast("اكتب اسم المورد", "err"); return; }
+  const sup = { id: "s_" + uid(), name, phone: "", address: "", notes: "", createdAt: Date.now() };
+  try { await Store.put("suppliers", sup); }
+  catch (e){ toast("حصلت مشكلة في الحفظ: " + e.message, "err"); return; }
+  S.suppliers.push(sup); sortState();
+  purchaseDraft.supplierId = sup.id; purchaseDraft.showSupplier = false;
+  drawPurchaseModal(); renderNav();
+  toast("تمت إضافة المورد");
+};
 CHANGES.puNotes = v => { purchaseDraft.notes = v; };
 CHANGES.puPayMode = v => { purchaseDraft.payMode = v === "credit" ? "credit" : "cash"; };
 CHANGES.puProduct = (v, d, el) => {

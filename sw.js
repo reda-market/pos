@@ -1,7 +1,7 @@
 /* سوبر ماركت الأمانة - عامل الخدمة
    مع كل بناء جديد: غيّر VERSION و BUILD. الاتنين بيدخلوا في اسم الكاش،
    والتطبيق بيقرا الاسم من هنا (مش من نسخة تانية في الملف) عشان ما يحصلش تعارض. */
-const VERSION = "v6";
+const VERSION = "v7";
 const BUILD = "2026-12-28";
 const CACHE = "amanah-pos-" + VERSION + "-" + BUILD;
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
