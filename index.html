@@ -643,6 +643,13 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
   font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;padding:6px;text-decoration:underline}
 .auth-ok{background:var(--accent-soft);color:var(--accent-dark);border-radius:10px;padding:9px 12px;
   font-size:13px;font-weight:700;margin-bottom:12px;line-height:1.6}
+.dev-box{margin:0 0 14px;border:1px dashed var(--line-strong);border-radius:12px;padding:11px 12px;background:#f7faf9}
+.dev-box .dl{font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:6px;line-height:1.6}
+.dev-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;font-weight:800;letter-spacing:.06em;
+  direction:ltr;text-align:left;color:var(--text);word-break:break-all;margin-bottom:9px}
+.dev-btn{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line-strong);background:#fff;color:var(--text);
+  font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.dev-btn:active{background:#eef2f0}
 .lic-chip{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:20px;
   background:var(--accent-soft);color:var(--accent-dark);margin:2px 3px 0 0}
 @media (max-width:640px){ .tb-act{font-size:10.5px;padding:2px 7px} }
@@ -1394,10 +1401,16 @@ const AUTH = { user: null };
 
    صيغة الكود:  POS1.<payload b64url>.<signature b64url>
    الـ payload: v1|اسم المشتري|تاريخ الإصدار YYYY-MM-DD
+   ونسخة مربوطة بالجهاز: POS2.<payload>.<signature> وpayloadها
+   v2|اسم المشتري|تاريخ الإصدار|كود الجهاز — والبرنامج بيقبلها على الجهاز
+   اللي كوده جواها بس. أكواد POS1 القديمة شغالة على أي جهاز زي ما هي.
    لو احتجنا نضيف حقول بعدين (تاريخ صلاحية مثلًا) بنطلع v2، والبرنامج هنا
    بيقبل v1 على طول مهما اتغيّر إصدار البرنامج نفسه. */
 const LICENCE_KEY = "smpos_licence_v1";
 const LICENCE_PREFIX = "POS1";
+const LICENCE_PREFIX_V2 = "POS2";
+const DEVICE_KEY = "smpos_device_v1";
+const DEVICE = { id: "" };
 const LICENCE_PUBKEY = "8SksNCJOH4L3qUm2nn566RXUpZEY2KufzpaI7a0Cybk";
 const LICENCE = { data: null };
 let AUTH_FLASH = "";
@@ -1418,12 +1431,55 @@ function bytesToB64u(bytes){
 function licenceClean(code){
   return String(code || "").replace(/[\s\u200e\u200f\u00a0\u202a-\u202e]+/g, "");
 }
+/* ---------- كود الجهاز ----------
+   رقم عشوائي بيتعمل أول فتح للبرنامج وبيتحفظ في مكانين (localStorage
+   وIndexedDB) عشان مسح واحد منهم ما يغيّرش الكود. العميل بيبعته للي باعله
+   البرنامج، واللي بيبيع بيعمل عليه كود POS2. */
+function deviceNorm(s){ return String(s || "").toUpperCase().replace(/[^0-9A-F]/g, ""); }
+function deviceFmt(id){
+  const s = deviceNorm(id);
+  return s ? s.replace(/(.{4})(?=.)/g, "$1-") : "";
+}
+function deviceNew(){
+  const b = new Uint8Array(8);
+  if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(b);
+  else for (let i = 0; i < 8; i++) b[i] = Math.floor(Math.random() * 256);
+  let out = "";
+  for (let i = 0; i < b.length; i++) out += ("0" + b[i].toString(16)).slice(-2);
+  return out.toUpperCase();
+}
+async function deviceInit(){
+  let id = "";
+  try { id = deviceNorm(localStorage.getItem(DEVICE_KEY) || ""); } catch (e){ id = ""; }
+  if (id.length !== 16){
+    try {
+      const rows = await Store.all("meta");
+      const row = (rows || []).find(r => r && r.id === "deviceId");
+      if (row && deviceNorm(row.value).length === 16) id = deviceNorm(row.value);
+    } catch (e){}
+  }
+  if (id.length !== 16) id = deviceNew();
+  DEVICE.id = id;
+  try { localStorage.setItem(DEVICE_KEY, id); } catch (e){}
+  try { await Store.put("meta", { id: "deviceId", value: id, at: Date.now() }); } catch (e){}
+  return id;
+}
+function deviceCode(){ return deviceFmt(DEVICE.id); }
+function deviceBoxHTML(){
+  return `
+    <div class="dev-box">
+      <div class="dl">كود الجهاز ده — ابعت الرقم ده للي باعلك البرنامج وهو يطلّعلك كود يفتح الجهاز ده</div>
+      <div class="dev-code" id="devCode" dir="ltr">${esc(deviceCode() || "…")}</div>
+      <button class="dev-btn" data-action="copyDevice">انسخ كود الجهاز</button>
+    </div>`;
+}
+
 function licenceCheck(code){
   const clean = licenceClean(code);
   if (!clean) return { ok: false, reason: "اكتب كود التفعيل الأول." };
   const parts = clean.split(".");
   if (parts.length !== 3) return { ok: false, reason: "الكود مش مظبوط — اتأكد إنك نقلته كله من غير ما ينقص حرف." };
-  if (parts[0].toUpperCase() !== LICENCE_PREFIX) return { ok: false, reason: "ده مش كود تفعيل للبرنامج ده." };
+  if ([LICENCE_PREFIX, LICENCE_PREFIX_V2].indexOf(parts[0].toUpperCase()) < 0) return { ok: false, reason: "ده مش كود تفعيل للبرنامج ده." };
   let payloadBytes, sig;
   try { payloadBytes = b64uToBytes(parts[1]); sig = b64uToBytes(parts[2]); }
   catch (e){ return { ok: false, reason: "فيه حروف في الكود مش مفهومة — جرّب تنقله تاني." }; }
@@ -1438,10 +1494,16 @@ function licenceCheck(code){
   try { txt = new TextDecoder("utf-8").decode(payloadBytes); }
   catch (e){ txt = String.fromCharCode.apply(null, payloadBytes); }
   const f = String(txt).split("|");
-  if (f[0] !== "v1" || f.length < 3) return { ok: false, reason: "الكود ده بصيغة مش معروفة للنسخة دي. كلم اللي باعلك البرنامج." };
+  if ((f[0] !== "v1" && f[0] !== "v2") || f.length < 3) return { ok: false, reason: "الكود ده بصيغة مش معروفة للنسخة دي. كلم اللي باعلك البرنامج." };
   const name = String(f[1] || "").trim();
   if (!name) return { ok: false, reason: "الكود مفيهوش اسم. كلم اللي باعلك البرنامج." };
-  return { ok: true, name: name, issued: String(f[2] || ""), code: clean };
+  if (f[0] === "v2"){
+    const want = deviceNorm(f[3] || "");
+    if (want.length !== 16 || want !== deviceNorm(DEVICE.id))
+      return { ok: false, otherDevice: true,
+        reason: "الكود ده متعمل لجهاز تاني، مش الجهاز ده. الكود المربوط بجهاز بيفتح جهاز واحد بس — ابعت للي باعلك البرنامج كود الجهاز اللي على الشاشة دي وهو يطلّعلك كود للجهاز ده." };
+  }
+  return { ok: true, name: name, issued: String(f[2] || ""), code: clean, kind: f[0] };
 }
 function licenceLoad(){
   LICENCE.data = null;
@@ -1669,8 +1731,9 @@ function licenceCardHTML(opts){
     <p class="auth-sub" style="margin:0 0 14px;line-height:1.8">${locked
       ? "التجربة شغالة ٢٤ ساعة من أول فتح للبرنامج على الجهاز ده، والوقت خلص. بياناتك لسه محفوظة ومش هتتمسح. اكتب كود التفعيل اللي وصلك عشان تفتح النسخة الكاملة."
       : "اكتب كود التفعيل اللي وصلك. الكود بيشتغل من غير نت."}</p>
+    ${deviceBoxHTML()}
     <label class="f"><span>كود التفعيل</span>
-      <textarea class="auth-code" id="licCode" placeholder="POS1.…" spellcheck="false" autocapitalize="off" autocorrect="off" dir="ltr"></textarea></label>
+      <textarea class="auth-code" id="licCode" placeholder="POS2.…" spellcheck="false" autocapitalize="off" autocorrect="off" dir="ltr"></textarea></label>
     <div class="auth-err" id="licErr"></div>
     <button class="auth-btn" data-action="licenceGo">تفعيل</button>
     ${locked ? "" : `<button class="auth-link" data-action="authBack">رجوع</button>`}
@@ -1727,16 +1790,38 @@ function lockApp(){
 }
 function endTrialSession(){ lockApp(); }
 
+ACTIONS.copyDevice = () => {
+  const txt = deviceCode();
+  if (!txt){ toast("لسه مفيش كود جهاز — اقفل الصفحة وافتحها تاني"); return; }
+  const ok = () => toast("كود الجهاز اتنسخ: " + txt);
+  const fb = () => {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); ok(); }
+    catch (e){ toast("مقدرتش أنسخ — اكتبه بإيدك: " + txt); }
+    ta.remove();
+  };
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(ok, fb);
+      return;
+    }
+  } catch (e){}
+  fb();
+};
+
 ACTIONS.licenceOpen = () => {
   if (isLicensed()){
-    openModal("النسخة", `<div class="help" style="margin:0;line-height:1.8">النسخة الكاملة مفعّلة على الجهاز ده.<br>مرخّصة لـ <b>${esc(LICENCE.data.name)}</b>${LICENCE.data.issued ? " · " + esc(LICENCE.data.issued) : ""}.</div>`,
+    openModal("النسخة", `<div class="help" style="margin:0 0 12px;line-height:1.8">النسخة الكاملة مفعّلة على الجهاز ده.<br>مرخّصة لـ <b>${esc(LICENCE.data.name)}</b>${LICENCE.data.issued ? " · " + esc(LICENCE.data.issued) : ""}.</div>${deviceBoxHTML()}`,
       `<button class="btn" data-action="closeModal">تمام</button>`);
     return;
   }
   if (document.body.classList.contains("auth-pending")){ AUTH_FLASH = ""; showAuth("activate"); return; }
   openModal("كود التفعيل", `
     <div class="help" style="margin:0 0 10px">اكتب كود التفعيل اللي وصلك زي ما هو. الكود بيشتغل من غير نت.</div>
-    <textarea class="auth-code" id="licCode" placeholder="POS1.…" spellcheck="false" autocapitalize="off" autocorrect="off" dir="ltr"></textarea>
+    ${deviceBoxHTML()}
+    <textarea class="auth-code" id="licCode" placeholder="POS2.…" spellcheck="false" autocapitalize="off" autocorrect="off" dir="ltr"></textarea>
     <div class="auth-err" id="licErr" style="margin-top:10px"></div>
     ${trialActive() ? `<div class="help" style="margin-top:8px">التجربة فاضل ${esc(trialLeftText(trialUserRec() || { trialUntil: trialEndsAt() }))}.</div>` : ""}`,
     `<button class="btn btn-primary" data-action="licenceGo">تفعيل</button>
@@ -1816,6 +1901,10 @@ ACTIONS.userMenu = () => {
       <div><div class="small bold mono">${esc(u.username)}</div><div class="small muted">${isAdmin(u) ? "مدير — كل الصلاحيات" : "كاشير"}</div></div>
     </div>
     <div class="help" style="margin:0 0 10px;line-height:1.8">${licenceLine()}</div>
+    <div class="row" style="gap:8px;align-items:center;margin:0 0 10px">
+      <span class="help" style="margin:0">كود الجهاز: <b class="mono" dir="ltr">${esc(deviceCode() || "…")}</b></span>
+      <button class="btn btn-sm" data-action="copyDevice">انسخ</button>
+    </div>
     <div class="help" style="margin:0 0 4px">الشاشات المسموح لك بيها:</div>
     <div style="margin-bottom:6px">${permsOf(u).map(k => `<span class="chip">${esc(PERM_LABELS[k] || k)}</span>`).join("") || `<span class="chip off">مفيش</span>`}</div>
     <div class="help">الصلاحيات دي بتتظبط من شاشة «المستخدمون».</div>`,
@@ -6322,6 +6411,7 @@ async function bootAuth(){
   await ensureDefaultUsers();
   S.users = await usersAll();
   try { if (!localStorage.getItem("smpos_first_open_v1")) localStorage.setItem("smpos_first_open_v1", String(Date.now())); } catch (e){}
+  await deviceInit();
   licenceLoad();
   if (!isLicensed() && !trialActive()){ showAuth("locked"); return false; }
   let s = null;
