@@ -2926,7 +2926,7 @@ function cartHTML(){
     </div>`;
 
   const custOptions = ['<option value="">— اختر العميل —</option>']
-    .concat(S.customers.map(c => `<option value="${c.id}" ${S.customerId === c.id ? "selected" : ""}>${esc(c.name)} — ${moneyBare(customerBalance(c.id))}</option>`))
+    .concat(S.customers.map(c => `<option value="${c.id}" ${S.customerId === c.id ? "selected" : ""}>${esc(c.name)}${canOpen("customers") ? " — " + moneyBare(customerBalance(c.id)) : ""}</option>`))
     .join("");
 
   return `
@@ -3290,7 +3290,7 @@ function drawShortfall(){
     <div class="scroll-x" style="max-height:44vh;overflow:auto;margin-top:8px">
       ${custs.length ? custs.map(c => `<button style="width:100%;border:0;background:transparent;text-align:right;padding:11px 4px;border-bottom:1px solid var(--line-2);display:flex;justify-content:space-between;gap:8px;align-items:center" data-action="shortfallPick" data-id="${c.id}">
         <span class="bold small">${esc(c.name)}</span>
-        <span class="tiny muted">عليه ${moneyBare(customerBalance(c.id))}</span>
+        ${canOpen("customers") ? `<span class="tiny muted">عليه ${moneyBare(customerBalance(c.id))}</span>` : ""}
       </button>`).join("") : `<div class="empty" style="padding:18px">مفيش عملاء مسجلين — ضيف عميل جديد تحت.</div>`}
     </div>
     <button class="link-btn" data-action="shortfallNew" style="margin-top:10px;font-size:13px">+ عميل جديد</button>
