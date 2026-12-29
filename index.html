@@ -1315,7 +1315,7 @@ function ean13(base12){
   return base12 + String((10 - (s % 10)) % 10);
 }
 const UNITS = ["قطعة","كرتونة","كيلو","لتر","كجم","جرام"];
-const PAY_LABEL = { cash: "كاش", visa: "فيزا", credit: "آجل" };
+const PAY_LABEL = { cash: "كاش", visa: "فيزا", credit: "آجل", split: "كاش + آجل" };
 const DEFAULT_PAY_METHODS = [
   { id: "cash", name: "كاش", kind: "cash", dirs: [] },
   { id: "visa", name: "فيزا", kind: "card", dirs: [] },
@@ -3149,6 +3149,63 @@ ACTIONS.cartCustomerSave = async () => {
   toast("تمت إضافة العميل واختياره");
 };
 ACTIONS.checkout = () => { finishSale(); };
+
+/* ---------- المستلم أقل من الإجمالي: الباقي آجل على عميل ---------- */
+let shortfallDraft = null;
+function openShortfall(received){
+  const total = cartTotals().total;
+  shortfallDraft = { total, received: round2(received), rest: round2(total - received), showNew: false };
+  drawShortfall();
+}
+function drawShortfall(){
+  const d = shortfallDraft;
+  if (!d) return;
+  const custs = S.customers.slice().sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  openModal("الباقي آجل على مين؟", `
+    <div class="row-between" style="gap:8px;margin-bottom:12px">
+      <div><div class="small muted">إجمالي الفاتورة</div><div class="bold" style="font-size:18px">${money(d.total)}</div></div>
+      <div><div class="small muted">المستلم كاش</div><div class="bold" style="font-size:18px">${money(d.received)}</div></div>
+      <div style="text-align:left"><div class="small muted">الباقي آجل</div><div class="bold" style="font-size:18px;color:var(--danger)">${money(d.rest)}</div></div>
+    </div>
+    <div class="help" style="margin:0 0 6px">اختار العميل اللي هيتحسب عليه الباقي. الفاتورة هتتسجل جزء كاش وجزء آجل على حسابه.</div>
+    <div class="scroll-x" style="max-height:44vh;overflow:auto;margin-top:8px">
+      ${custs.length ? custs.map(c => `<button style="width:100%;border:0;background:transparent;text-align:right;padding:11px 4px;border-bottom:1px solid var(--line-2);display:flex;justify-content:space-between;gap:8px;align-items:center" data-action="shortfallPick" data-id="${c.id}">
+        <span class="bold small">${esc(c.name)}</span>
+        <span class="tiny muted">عليه ${moneyBare(customerBalance(c.id))}</span>
+      </button>`).join("") : `<div class="empty" style="padding:18px">مفيش عملاء مسجلين — ضيف عميل جديد تحت.</div>`}
+    </div>
+    <button class="link-btn" data-action="shortfallNew" style="margin-top:10px;font-size:13px">+ عميل جديد</button>
+    ${d.showNew ? `<div style="margin-top:8px">
+      <input class="input input-sm" id="sf_name" placeholder="اسم العميل الجديد" aria-label="اسم العميل الجديد">
+      <div class="row" style="gap:8px;margin-top:6px">
+        <button class="btn btn-sm btn-primary" data-action="shortfallNewSave">حفظ واختيار</button>
+        <button class="link-btn" data-action="shortfallNewCancel" style="font-size:12px;color:var(--muted)">إلغاء</button>
+      </div></div>` : ""}`,
+    `<button class="btn" data-action="shortfallBack">خد المبلغ كامل كاش</button>
+     <button class="btn btn-ghost" data-action="shortfallCancel">رجوع للسلة</button>`, true);
+}
+ACTIONS.shortfallPick = d => { const id = d.id; closeModal(); finishSale({ customerId: id }); };
+ACTIONS.shortfallBack = () => {
+  const d = shortfallDraft;
+  shortfallDraft = null;
+  S.cashReceived = d ? String(d.total) : "";
+  closeModal(); renderCart();
+  toast("خدنا المبلغ كامل كاش — راجع الفاتورة وأكد البيع");
+};
+ACTIONS.shortfallCancel = () => { shortfallDraft = null; closeModal(); };
+ACTIONS.shortfallNew = () => { shortfallDraft.showNew = true; drawShortfall(); };
+ACTIONS.shortfallNewCancel = () => { shortfallDraft.showNew = false; drawShortfall(); };
+ACTIONS.shortfallNewSave = async () => {
+  const name = String((document.getElementById("sf_name") || {}).value || "").trim();
+  if (!name){ toast("اكتب اسم العميل", "err"); return; }
+  const customer = { id: "c_" + uid(), createdAt: Date.now(), name, phone: "", address: "", notes: "" };
+  try { await Store.put("customers", customer); }
+  catch (e){ toast("حصلت مشكلة في الحفظ: " + e.message, "err"); return; }
+  S.customers.push(customer); sortState();
+  shortfallDraft = null;
+  closeModal();
+  finishSale({ customerId: customer.id });
+};
 ACTIONS.clearCart = () => {
   S.cart = []; S.totalDiscount = 0; S.cashReceived = ""; S.customerId = ""; S.extras = []; S.serviceAmount = ""; S.feeOverride = ""; S.pfeeOverride = ""; showCartNewCustomer = false;
   renderCart();
@@ -3174,14 +3231,22 @@ ACTIONS.extraSave = () => {
 ACTIONS.extraRemove = d => { S.extras = (S.extras || []).filter(x => x.id !== d.id); renderCart(); };
 
 /* ================= checkout ================= */
-async function finishSale(){
+async function finishSale(shortfall){
   const t0 = cartTotals();
   const serviceOnly = !S.cart.length && t0.wallet && t0.service > 0;
   if (!S.cart.length && !serviceOnly){ toast("السلة فاضية", "err"); return; }
   const t = t0;
   if (S.payment === "credit" && !S.customerId){ toast("اختر العميل أولاً للبيع الآجل", "err"); return; }
   const rec = numFrom(S.cashReceived);
-  if (S.payment === "cash" && rec > 0 && rec < t.total){ toast("المبلغ المستلم أقل من الإجمالي", "err"); return; }
+  /* المستلم أقل من الإجمالي: الباقي آجل على عميل، أو يرجع ياخد المبلغ كامل */
+  if (S.payment === "cash" && rec > 0 && rec < t.total && !(shortfall && shortfall.customerId)){
+    openShortfall(rec);
+    return;
+  }
+  const splitId = shortfall && shortfall.customerId ? shortfall.customerId : "";
+  const cashPart = S.payment === "cash" ? round2(Math.min(rec > 0 ? rec : t.total, t.total)) : 0;
+  const creditPart = splitId ? round2(t.total - cashPart) : 0;
+  const isSplit = !!(splitId && creditPart > 0);
 
   const no = Number(S.settings.saleCounter) || 1001;
   const ts = Date.now();
@@ -3193,12 +3258,14 @@ async function finishSale(){
     serviceAmount: t.service, fee: t.fee, providerFee: t.pfee, payDir: t.wallet ? S.payDir : "",
     collected: t.collected,
     extras: (S.extras || []).map(x => ({ label: x.label, amount: x.amount })), extrasTotal: t.extrasTotal,
-    payment: S.payment,
-    customerId: S.payment === "credit" ? S.customerId : null,
+    payment: isSplit ? "split" : S.payment,
+    customerId: isSplit ? splitId : (S.payment === "credit" ? S.customerId : null),
+    cashAmount: isSplit ? cashPart : 0,
+    creditAmount: isSplit ? creditPart : 0,
     cashReceived: S.payment === "cash" ? (rec || t.total) : 0,
     change: S.payment === "cash" ? round2(Math.max(0, (rec || t.total) - t.total)) : 0,
     cashEffect: 0,
-    paid: S.payment === "credit" ? 0 : t.total
+    paid: isSplit ? cashPart : (S.payment === "credit" ? 0 : t.total)
   };
 
   sale.cashEffect = cashEffectOf(sale);
@@ -3215,8 +3282,10 @@ async function finishSale(){
     await Store.put("sales", sale);
     if (products.length) await Store.putMany("products", products);
     if (movements.length) await Store.putMany("movements", movements);
-    if (sale.payment === "credit"){
-      const entry = { id: uid(), customerId: sale.customerId, ts, type: "sale", amount: sale.total, saleId: sale.id, note: "فاتورة رقم " + no };
+    if (sale.payment === "credit" || sale.payment === "split"){
+      const amt = sale.payment === "split" ? sale.creditAmount : sale.total;
+      const entry = { id: uid(), customerId: sale.customerId, ts, type: "sale", amount: amt, saleId: sale.id,
+        note: sale.payment === "split" ? "فاتورة رقم " + no + " — الباقي آجل" : "فاتورة رقم " + no };
       await Store.put("ledger", entry);
       S.ledger.unshift(entry);
     }
@@ -3292,6 +3361,8 @@ function receiptHTML(sale){
     ${saleReturnedTotal(sale.id) ? `<div class="r-line"><span>المرتجعات</span><span dir="ltr">-${moneyBare(saleReturnedTotal(sale.id))}</span></div>
     <div class="r-line"><span>الصافي بعد المرتجع</span><span><b>${moneyBare(saleNet(sale))} ${CUR}</b></span></div>` : ""}
     <div class="r-line"><span>طريقة الدفع</span><span><b>${esc(payName(sale.payment))}${sale.payDir ? " · " + esc(payDirLabel(sale.payment, sale.payDir)) : ""}</b></span></div>
+    ${sale.payment === "split" ? `<div class="r-line"><span>مدفوع كاش</span><span>${moneyBare(sale.cashAmount)}</span></div>
+    <div class="r-line"><span>آجل على ${esc(cust ? cust.name : "الحساب")}</span><span>${moneyBare(sale.creditAmount)}</span></div>` : ""}
     ${sale.serviceAmount ? `<div class="r-line"><span>${isSvc ? "المبلغ المطلوب" : "مبلغ المحفظة"}</span><span>${moneyBare(sale.serviceAmount)}</span></div>` : ""}
     ${sale.fee ? `<div class="r-line"><span>عمولة الخدمة</span><span>${moneyBare(sale.fee)}</span></div>` : ""}
     ${(sale.fee || sale.serviceAmount) ? `<div class="${isSvc ? "r-total" : "r-line"}"><span>${isSvc ? "إجمالي المدفوع" : "المدفوع"}</span><span>${isSvc ? `<b>${moneyBare(sale.collected)} ${CUR}</b>` : `<b>${moneyBare(sale.collected)}</b>`}</span></div>` : ""}
@@ -4492,17 +4563,17 @@ function dayFigures(day){
   const sales = S.sales.filter(s => dayKey(s.ts) === day);
   const rets = S.returns.filter(r => dayKey(r.ts) === day);
   const sum = (arr, f) => round2(arr.reduce((a, x) => a + f(x), 0));
-  const cashSales = sum(sales.filter(s => s.payment === "cash" && s.kind !== "service"), s => s.total);
+  const cashSales = sum(sales.filter(s => (s.payment === "cash" || s.payment === "split") && s.kind !== "service"), s => s.payment === "split" ? (Number(s.cashAmount) || 0) : s.total);
   const walletCash = sum(sales.filter(s => isWalletPay(s.payment)), s => Number(s.cashEffect) || 0);
   const visaSales = sum(sales.filter(s => s.payment === "visa"), s => s.total);
-  const creditSales = sum(sales.filter(s => s.payment === "credit"), s => s.total);
+  const creditSales = round2(sum(sales.filter(s => s.payment === "credit"), s => s.total) + sum(sales.filter(s => s.payment === "split"), s => Number(s.creditAmount) || 0));
   const cashRefunds = round2(
     sum(rets.filter(r => r.method === "cash"), r => r.returnedTotal + (Number(r.feeRefunded) || 0)) +
     sum(rets.filter(r => r.method === "exchange" && r.diff < 0), r => -r.diff)
   );
   const cashIn = sum(rets.filter(r => r.method === "exchange" && r.diff > 0), r => r.diff);
   const creditRefunds = sum(rets.filter(r => r.method === "credit"), r => r.returnedTotal);
-  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, count: sales.filter(s => s.kind !== "service").length, cashCount: sales.filter(s => s.payment === "cash" && s.kind !== "service").length };
+  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, count: sales.filter(s => s.kind !== "service").length, cashCount: sales.filter(s => (s.payment === "cash" || s.payment === "split") && s.kind !== "service").length };
 }
 function closeForDay(day){ return S.closes.filter(c => c.day === day).sort((a, b) => b.ts - a.ts)[0] || null; }
 
@@ -6215,7 +6286,14 @@ function renderReports(){
 
   const byPay = {};
   payMethods().forEach(m => { byPay[m.id] = 0; });
-  sales.forEach(s => { byPay[s.payment] = round2((byPay[s.payment] || 0) + s.total); });
+  sales.forEach(s => {
+    if (s.payment === "split"){
+      byPay.cash = round2((byPay.cash || 0) + (Number(s.cashAmount) || 0));
+      byPay.credit = round2((byPay.credit || 0) + (Number(s.creditAmount) || 0));
+      return;
+    }
+    byPay[s.payment] = round2((byPay[s.payment] || 0) + s.total);
+  });
   const feesByPay = {};
   svcSales.forEach(s => { feesByPay[s.payment] = round2((feesByPay[s.payment] || 0) + (Number(s.fee) || 0) - (Number(s.providerFee) || 0)); });
   rets.forEach(x => {
@@ -6482,8 +6560,8 @@ function shiftFigures(fromTs, toTs){
   const inRange = ts => ts >= fromTs && (!toTs || ts <= toTs);
   const sales = S.sales.filter(x => inRange(x.ts));
   const rets = S.returns.filter(x => inRange(x.ts));
-  const cashSales = shiftSum(sales.filter(x => x.payment === "cash" && x.kind !== "service"), x => x.total);
-  const creditSales = shiftSum(sales.filter(x => x.payment === "credit"), x => x.total);
+  const cashSales = shiftSum(sales.filter(x => (x.payment === "cash" || x.payment === "split") && x.kind !== "service"), x => x.payment === "split" ? (Number(x.cashAmount) || 0) : x.total);
+  const creditSales = round2(shiftSum(sales.filter(x => x.payment === "credit"), x => x.total) + shiftSum(sales.filter(x => x.payment === "split"), x => Number(x.creditAmount) || 0));
   const walletCash = shiftSum(sales.filter(x => isWalletPay(x.payment)), x => Number(x.cashEffect) || 0);
   const cashRefunds = shiftSum(rets.filter(x => x.method === "cash"), x => x.returnedTotal + (Number(x.feeRefunded) || 0));
   const cashIn = shiftSum(rets.filter(x => x.method === "exchange" && x.diff > 0), x => x.diff);
@@ -6972,7 +7050,9 @@ ACTIONS.doReset = async () => {
   S.products = []; S.sales = []; S.purchases = []; S.customers = []; S.suppliers = [];
   S.ledger = []; S.movements = []; S.returns = []; S.closes = []; S.supplierPays = []; S.shifts = []; S.openShift = null; S.settings = {};
   await loadState();
-  /* حسابات المستخدمين مش جزء من بيانات المحل — إعادة تعيين البيانات متمسحهمش */
+  /* البيانات التجريبية من الأول + حسابات المستخدمين بتفضل زي ما هي */
+  await seedDemoData();
+  await loadState();
   if (keepUsers.length) await Store.putMany("users", keepUsers);
   S.users = await usersAll();
   S.cart = []; S.totalDiscount = 0; S.cashReceived = "";
