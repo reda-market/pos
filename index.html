@@ -333,6 +333,10 @@ table.tbl .num{font-variant-numeric:tabular-nums;white-space:nowrap}
   flex:0 0 auto;background:var(--card);color:var(--danger);border:0;border-radius:9px;padding:8px 14px;
   font-weight:800;font-size:13px;min-height:36px;font-family:inherit;
 }
+.warnbar .wb-acts{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.warnbar .wb-x{min-width:34px;padding:6px 10px;font-size:15px;line-height:1;color:var(--warn-ink);border:1px solid var(--warn-line)}
+.warnbar.soft{background:var(--warn-soft);color:var(--warn-ink);border-bottom:1px solid var(--warn-line);box-shadow:0 2px 10px rgba(0,0,0,.10)}
+.warnbar.soft button{background:var(--card);color:var(--warn-ink);border:1px solid var(--warn-line)}
 body.has-warn{--warnH:48px}
 body.has-warn .app{padding-top:var(--warnH)}
 body.has-warn .sidebar{top:var(--warnH);height:calc(100vh - var(--warnH))}
@@ -1078,8 +1082,8 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
 </div>
 <div class="warnbar" id="persistWarn" role="alert" hidden>
   <div class="wb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></div>
-  <div class="wb-txt"><b>البيانات مش بتتحفظ على المتصفح ده.</b> مفيش تخزين دائم على الجهاز، فأي بيع أو تعديل ممكن يضيع أول ما تقفل الصفحة. اضغط «حفظ نسخة» قبل ما تقفل، وافتح الملف في Chrome أو Edge.</div>
-  <button data-action="quickBackup">حفظ نسخة</button>
+  <div class="wb-txt" id="warnTxt"><b>البيانات مش بتتحفظ على المتصفح ده.</b> مفيش تخزين دائم على الجهاز، فأي بيع أو تعديل ممكن يضيع أول ما تقفل الصفحة. اضغط «حفظ نسخة» قبل ما تقفل، وافتح الملف في Chrome أو Edge.</div>
+  <div class="wb-acts" id="warnActs"><button data-action="quickBackup">حفظ نسخة</button></div>
 </div>
 <div class="app">
   <aside class="sidebar no-print">
@@ -2382,6 +2386,7 @@ function enterApp(){
   renderNav();
   applyPrintSize();
   tickClock();
+  refreshWarnBar();
   go(firstAllowed());
   if (S.needSetup) showSetup();
   if (isFactoryAdmin(AUTH.user)) setTimeout(() => toast("كلمة السر دي افتراضية ومعروفة لأي حد اشترى البرنامج — غيّرها من «المستخدمون والصلاحيات»"), 1500);
@@ -5107,11 +5112,26 @@ function closeHTML(rec){
     <div class="stmt-note">توقيع المسؤول: ..................................</div>
   </div>`;
 }
+let lastCloseModalId = "";
 function showCloseModal(rec){
-  openModal("تقفيل يوم " + fmtDateShort(new Date(rec.day + "T12:00:00").getTime()), `<div class="scroll-x">${closeHTML(rec)}</div>`,
+  lastCloseModalId = rec.id;
+  /* التنبيه بيظهر جوه نافذة التقفيل بس — التقفيل نفسه اتحفظ خلاص، ومفيش حاجة
+     واقفة على النسخة الاحتياطية. */
+  const banner = backupIsStale() ? `<div class="card" style="padding:12px 14px;margin-bottom:12px;background:var(--warn-soft);border:1px solid var(--warn-line)">
+      <div class="row-between" style="gap:10px;flex-wrap:wrap">
+        <div class="small" style="min-width:0"><b>${esc(backupAgeText())}.</b> اليوم خلص — لو حصل حاجة للجهاز، شغل النهاردة كله يضيع. نزّل نسخة واحفظها على فلاشة أو في بريدك.</div>
+        <button class="btn btn-sm btn-primary" data-action="closeBackup">حفظ نسخة دلوقتي</button>
+      </div>
+    </div>` : "";
+  openModal("تقفيل يوم " + fmtDateShort(new Date(rec.day + "T12:00:00").getTime()), banner + `<div class="scroll-x">${closeHTML(rec)}</div>`,
     `<button class="btn btn-primary" data-action="printClose" data-id="${rec.id}">طباعة</button>
      <button class="btn" data-action="closeModal">تم</button>`, true);
 }
+ACTIONS.closeBackup = async () => {
+  await exportBackupFile();
+  const r = S.closes.find(x => x.id === lastCloseModalId);
+  if (r) showCloseModal(r);
+};
 ACTIONS.viewClose = d => { const r = S.closes.find(x => x.id === d.id); if (r) showCloseModal(r); };
 ACTIONS.printClose = d => { const r = S.closes.find(x => x.id === d.id); if (r) printHTML(closeHTML(r), "page"); };
 
@@ -7391,29 +7411,38 @@ ACTIONS.viewShift = d => { const x = S.shifts.find(y => y.id === d.id); if (x) s
 ACTIONS.printShift = d => { const x = S.shifts.find(y => y.id === d.id); if (x) printHTML(shiftSlipHTML(x), "page"); };
 
 /* ================= نسخة احتياطية ================= */
+function licenceSnapshot(){
+  const d = LICENCE.data;
+  if (!d || !d.code) return null;
+  return { code: d.code, name: d.name || "", issued: d.issued || "", at: d.at || Date.now() };
+}
+
 function backupPayload(){
   return {
-    app: "supermarket-pos", version: 1, exportedAt: new Date().toISOString(),
+    app: "supermarket-pos", version: 2, exportedAt: new Date().toISOString(),
+    shop: { name: (S.settings && S.settings.shopName) || "" },
+    device: { id: DEVICE.id || "" },
     settings: S.settings, products: S.products, sales: S.sales, purchases: S.purchases,
     customers: S.customers, suppliers: S.suppliers, ledger: S.ledger, movements: S.movements,
     returns: S.returns, closes: S.closes, supplierPays: S.supplierPays, shifts: S.shifts,
-    users: (S.users || []).map(u => Object.assign({}, u))
+    users: (S.users || []).map(u => Object.assign({}, u)),
+    licence: licenceSnapshot()
   };
 }
 
 function renderBackup(){
   const size = new Blob([JSON.stringify(backupPayload())]).size;
-  const last = S.settings.lastBackup ? fmtDateTime(S.settings.lastBackup) : "لسه ما عملتش نسخة";
+  const last = lastBackupAt() ? fmtDateTime(lastBackupAt()) + " · " + backupAgeShort() : "لسه ما عملتش نسخة";
   view.innerHTML = `
     <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px">
       <div class="card card-pad">
         <div class="section-title">تصدير نسخة احتياطية</div>
-        <p class="help" style="margin-top:0">الملف بيحتوي كل حاجة: المنتجات، الفواتير، المشتريات، العملاء، الموردين، وحركات المخزون. احفظه على فلاشة أو في بريدك.</p>
+        <p class="help" style="margin-top:0">الملف ده هو نسخة الرجوع الكاملة: المنتجات، الفواتير، المشتريات، العملاء، الموردين، حركات المخزون، المستخدمين والصلاحيات، إعدادات المحل، وحالة التفعيل. احفظه على فلاشة أو في بريدك أو أي مكان على جهازك.</p>
         <div class="row-between" style="margin:14px 0">
           <span class="small muted">حجم البيانات الحالي</span><span class="bold mono">${num0(Math.round(size / 1024))} ك.ب</span>
         </div>
         <div class="row-between" style="margin-bottom:16px">
-          <span class="small muted">آخر نسخة</span><span class="small bold">${last}</span>
+          <span class="small muted">آخر نسخة</span><span class="small bold" style="color:${backupIsStale() ? "var(--warn)" : "inherit"}">${last}</span>
         </div>
         <button class="btn btn-primary btn-block" data-action="exportJSON">تنزيل نسخة احتياطية (JSON)</button>
         <p class="help" style="margin:10px 0 0;text-align:center">نفس الزرار موجود فوق في كل الشاشات. خليها عادة: صدّر نسخة آخر كل يوم عمل، واحفظها على فلاشة أو في بريدك.</p>
@@ -7421,7 +7450,7 @@ function renderBackup(){
 
       <div class="card card-pad">
         <div class="section-title">استيراد نسخة</div>
-        <p class="help" style="margin-top:0">اختار ملف نسخة احتياطية سابقة. الاستيراد بيستبدل كل البيانات الموجودة على الجهاز.</p>
+        <p class="help" style="margin-top:0">اختار ملف نسخة احتياطية سابقة. الاستيراد بيرجّع الأصناف والفواتير والعملاء والإعدادات من الملف. حسابات المستخدمين والتفعيل اللي على الجهاز ما بيتمسحوش.</p>
         <input type="file" id="importFile" accept="application/json,.json" data-change="importFile" class="input" style="padding:9px">
         <div class="divider"></div>
         <div class="section-title" style="font-size:13.5px">بيانات المحل (تظهر على الفاتورة)</div>
@@ -7452,6 +7481,17 @@ function renderBackup(){
         : `<div class="help" style="margin:0 0 8px">سجّل ٤ أرقام عشان تقفل شاشات المدير لما تسيب الكاشير لوحده. القفل ده تنظيمي على الشاشة، مش تشفير للبيانات.</div>
           <button class="btn btn-sm btn-block" data-action="pinSetOpen">تسجيل رقم PIN</button>`}
       </div>
+    </div>
+
+    <div class="card card-pad" style="margin-top:16px">
+      <div class="section-title">تصدير للإكسل (CSV)</div>
+      <p class="help" style="margin-top:0">ملفات بتفتح على الكمبيوتر في إكسل أو جوجل شيت عشان تبص على الأرقام أو تحسب براحتك. دي للقراءة بس — الرجوع الكامل للبيانات بيتم من ملف النسخة الاحتياطية فوق.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button class="btn btn-sm" data-action="xlsInvoices">الفواتير (${num0(S.sales.length)})</button>
+        <button class="btn btn-sm" data-action="xlsProducts">الأصناف (${num0(S.products.length)})</button>
+        <button class="btn btn-sm" data-action="xlsCustomers">العملاء (${num0(S.customers.length)})</button>
+      </div>
+      <p class="help" style="margin:10px 0 0">الملفات بترميز UTF-8 عشان العربي يطلع مظبوط في إكسل.</p>
     </div>
 
     <div class="card card-pad" style="margin-top:16px">
@@ -7506,8 +7546,18 @@ function renderBackup(){
         <div class="s"><div class="l">حركات المخزون</div><div class="v">${num0(S.movements.length)}</div></div>
       </div>
       <div class="divider"></div>
-      <div class="row-between">
-        <div class="help" style="margin:0">التخزين: ${_ls ? "localStorage (بديل)" : "IndexedDB"} — البيانات على هذا الجهاز فقط.</div>
+      <div class="row-between" style="gap:10px;align-items:flex-start">
+        <div class="help" style="margin:0;min-width:0">
+          التخزين: ${_ls ? "localStorage (بديل)" : "IndexedDB"} — البيانات على هذا الجهاز فقط.<br>
+          حفظ المتصفح للبيانات: ${storageGranted()
+            ? '<b style="color:var(--accent-text)">دائم</b> — المتصفح مش بيمسحها لوحده.'
+            : '<b style="color:var(--warn)">مؤقت</b> — ممكن المتصفح يمسحها لو مكان الموبايل يتملى. خد نسخة احتياطية بانتظام.'}
+        </div>
+        ${storageGranted() ? "" : '<button class="btn btn-sm" data-action="askPersist">اطلب حفظ دائم</button>'}
+      </div>
+      <div class="divider"></div>
+      <div class="row-between" style="gap:10px">
+        <div class="help" style="margin:0;min-width:0">إعادة التعيين بترجّع البيانات التجريبية وتمسح شغل المحل. متعملهاش غير على جهاز جديد.</div>
         <button class="btn btn-danger btn-sm" data-action="resetDemo">إعادة تعيين للبيانات التجريبية</button>
       </div>
       <div class="divider"></div>
@@ -7602,6 +7652,64 @@ ACTIONS.exportJSON = async () => {
   if (S.view === "backup") renderBackup();
 };
 ACTIONS.quickBackup = async () => { if (managerModeBlocked("النسخة الاحتياطية مقفولة في وضع الكاشير")) return; await exportBackupFile(); };
+ACTIONS.backupSnooze = () => {
+  try { localStorage.setItem(BK_SNOOZE_KEY, dayKey(new Date())); } catch (e){}
+  hideWarnBar();
+};
+ACTIONS.askPersist = async () => {
+  const st = await ensurePersistentStorage();
+  if (st.granted) toast("المتصفح وافق يحفظ البيانات بشكل دائم");
+  else toast("المتصفح رفض الحفظ الدائم دلوقتي — ثبّت التطبيق على الشاشة الرئيسية وجرّب تاني", "err");
+  if (S.view === "backup") renderBackup();
+};
+
+/* ---------- تصدير للإكسل: فواتير، أصناف، عملاء ---------- */
+function csvFile(rows){
+  return "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+function exportStamp(){
+  const d = new Date();
+  return dayKey(d) + "-" + pad(d.getHours()) + pad(d.getMinutes());
+}
+function payLabel(id){
+  if (id === "split") return "كاش + آجل";
+  const m = payMethod(id);
+  return m ? m.name : String(id || "");
+}
+function customerName(id){
+  const c = (S.customers || []).find(x => x.id === id);
+  return c ? c.name : "";
+}
+function exportInvoicesCSV(){
+  const rows = [["رقم الفاتورة","التاريخ","الوقت","الكاشير","العميل","طريقة الدفع","عدد الأصناف","الإجمالي","الخصم","المدفوع","آجل"]];
+  S.sales.slice().sort((a, b) => a.ts - b.ts).forEach(s => {
+    rows.push([
+      String(s.no || ""), fmtDate(s.ts), fmtTime(s.ts), s.cashierName || "",
+      s.customerId ? customerName(s.customerId) : "", payLabel(s.payment),
+      String((s.items || []).length), String(round2(s.total)), String(round2(s.discount || 0)),
+      String(round2(s.paid != null ? s.paid : s.total)), String(round2(s.creditAmount || 0))
+    ]);
+  });
+  downloadText("pos-invoices-" + exportStamp() + ".csv", csvFile(rows), "text/csv;charset=utf-8");
+}
+function exportProductsCSV(){
+  downloadText("pos-products-" + exportStamp() + ".csv", productsCSV(S.products), "text/csv;charset=utf-8");
+}
+function exportCustomersCSV(){
+  const rows = [["الاسم","الهاتف","العنوان","ملاحظات","الرصيد المستحق"]];
+  S.customers.slice().sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ar")).forEach(c => {
+    rows.push([c.name || "", c.phone || "", c.address || "", c.notes || "", String(customerBalance(c.id))]);
+  });
+  downloadText("pos-customers-" + exportStamp() + ".csv", csvFile(rows), "text/csv;charset=utf-8");
+}
+function exportAllowed(){
+  if (managerModeBlocked("التصدير مقفول في وضع الكاشير")) return false;
+  if (!canOpen("backup")){ toast("الحساب ده مش مسموح له يطلع نسخة من البيانات", "err"); return false; }
+  return true;
+}
+ACTIONS.xlsInvoices = () => { if (!exportAllowed()) return; exportInvoicesCSV(); toast("تم تنزيل ملف الفواتير"); };
+ACTIONS.xlsProducts = () => { if (!exportAllowed()) return; exportProductsCSV(); toast("تم تنزيل ملف الأصناف"); };
+ACTIONS.xlsCustomers = () => { if (!exportAllowed()) return; exportCustomersCSV(); toast("تم تنزيل ملف العملاء"); };
 
 async function exportBackupFile(){
   if (!canOpen("backup")){ toast("الحساب ده مش مسموح له يطلع نسخة من البيانات", "err"); return; }
@@ -7609,11 +7717,12 @@ async function exportBackupFile(){
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "supermarket-backup-" + dayKey(new Date()) + ".json";
+  a.download = "supermarket-backup-" + exportStamp() + ".json";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   await saveSettings({ lastBackup: Date.now() });
-  toast("تم تنزيل النسخة الاحتياطية");
+  refreshWarnBar();
+  toast("تم تنزيل النسخة الاحتياطية — فيها " + num0((data.products || []).length) + " صنف و " + num0((data.sales || []).length) + " فاتورة");
 }
 
 CHANGES.importFile = (v, d, el) => {
@@ -7628,8 +7737,9 @@ CHANGES.importFile = (v, d, el) => {
     if (!data || !Array.isArray(data.products)){ toast("الملف مش نسخة احتياطية صالحة", "err"); return; }
     pendingImport = data;
     openModal("تأكيد الاستيراد", `
-      <p style="margin:0 0 10px">الملف فيه: <b>${num0(data.products.length)}</b> منتج، <b>${num0((data.sales || []).length)}</b> فاتورة، <b>${num0((data.purchases || []).length)}</b> فاتورة مشتريات.</p>
-      <div class="help" style="color:var(--danger)">الاستيراد هيمسح كل البيانات الحالية على الجهاز ويستبدلها بالملف. اعمل نسخة احتياطية الأول لو مش متأكد.</div>`,
+      <p style="margin:0 0 10px">الملف فيه: <b>${num0((data.products || []).length)}</b> صنف، <b>${num0((data.sales || []).length)}</b> فاتورة، <b>${num0((data.purchases || []).length)}</b> فاتورة مشتريات، <b>${num0((data.customers || []).length)}</b> عميل${data.licence && data.licence.code ? "، وفيه كود التفعيل" : ""}.</p>
+      <div class="help" style="color:var(--danger)">الاستيراد هيمسح الأصناف والفواتير اللي على الجهاز ويستبدلها باللي في الملف. اعمل نسخة احتياطية الأول لو مش متأكد.</div>
+      <div class="help">حسابات المستخدمين اللي على الجهاز مش هتتمسح، وحالة التفعيل هتفضل زي ما هي.</div>`,
       `<button class="btn btn-danger" data-action="doImport">استبدال البيانات</button>
        <button class="btn" data-action="closeModal">إلغاء</button>`);
     el.value = "";
@@ -7643,24 +7753,61 @@ ACTIONS.doImport = async () => {
   const data = pendingImport;
   if (!data) return;
   const keepUsers = await usersAll();
+  const keepDevice = DEVICE.id || "";
+  const fileLicence = data.licence && data.licence.code ? data.licence : null;
+
   await Store.clearAll();
   const sets = ["products","sales","purchases","customers","suppliers","ledger","movements","returns","closes","supplierPays","shifts"];
   for (const k of sets){
     const arr = Array.isArray(data[k]) ? data[k] : [];
     if (arr.length) await Store.putMany(k, arr);
   }
-  /* المستخدمون جزء من البيانات: لو الملف فيه مستخدمين نستعيدهم، ولو ملف قديم
-     مش فيه مستخدمين نرجّع اللي على الجهاز زي ما كان بدل ما يتمسحوا. */
-  if (Array.isArray(data.users) && data.users.length) await Store.putMany("users", data.users);
-  else if (keepUsers.length) await Store.putMany("users", keepUsers);
+
+  /* المستخدمون: حسابات الجهاز بتفضل دايمًا، واللي في الملف بيتضاف أو بيتحدّث
+     فوقها. الاستعادة ما بتمسحش حساب حد، عشان صاحب المحل ما يتقفلش بره جهازه
+     لو استرجع نسخة قديمة أو نسخة من جهاز تاني. */
+  const merged = keepUsers.map(u => Object.assign({}, u));
+  const byId = new Map(merged.map(u => [u.id, true]));
+  const byName = new Set(merged.map(u => String(u.username || "").toLowerCase()));
+  (Array.isArray(data.users) ? data.users : []).forEach(u => {
+    if (!u || !u.id) return;
+    const i = merged.findIndex(x => x.id === u.id);
+    if (i >= 0){ merged[i] = Object.assign({}, u); return; }
+    const nm = String(u.username || "").toLowerCase();
+    if (!nm || byName.has(nm)) return;
+    merged.push(Object.assign({}, u));
+    byId.set(u.id, true);
+    byName.add(nm);
+  });
+  if (merged.length) await Store.putMany("users", merged);
+
   await Store.put("settings", Object.assign({}, DEFAULT_SETTINGS, data.settings || {}));
   await Store.put("meta", { id: "seed", at: Date.now(), imported: true });
+  if (keepDevice){
+    try { await Store.put("meta", { id: "deviceId", value: keepDevice, at: Date.now() }); } catch (e){}
+  }
+
+  /* التفعيل: لو الجهاز مفعّل، التفعيل بيفضل زي ما هو. ولو مش مفعّل والملف فيه
+     كود شغال على الجهاز ده، بنستخدمه. مفيش حالة الاستعادة بتمسح تفعيل. */
+  let licMsg = "";
+  if (fileLicence){
+    if (isLicensed()) licMsg = "والتفعيل اللي على الجهاز زي ما هو";
+    else {
+      const r = licenceSave(fileLicence.code);
+      licMsg = r && r.ok ? "ورجعنا التفعيل من الملف" : "والملف فيه كود تفعيل مش بتاع الجهاز ده";
+    }
+  }
+
   pendingImport = null;
   closeModal();
   await loadState();
   S.users = await usersAll();
-  renderNav(); go("pos");
-  toast("تم استيراد البيانات");
+  if (AUTH.user && !S.users.some(u => u.id === AUTH.user.id)){
+    const admin = S.users.find(u => u.active !== false && isAdmin(u)) || S.users.find(u => u.active !== false);
+    if (admin){ AUTH.user = admin; saveSession(admin); }
+  }
+  renderNav(); go("pos"); refreshWarnBar();
+  toast("رجعت البيانات: " + num0(S.products.length) + " صنف · " + num0(S.sales.length) + " فاتورة" + (licMsg ? " — " + licMsg : ""));
 };
 
 ACTIONS.saveShop = async () => {
@@ -7802,15 +7949,106 @@ async function probePersistence(){
   } catch (e){ return false; }
 }
 
-function showPersistWarn(){
-  const el = document.getElementById("persistWarn");
-  if (!el) return;
-  el.hidden = false;
-  document.body.classList.add("has-warn");
-  const fit = () => { document.body.style.setProperty("--warnH", el.offsetHeight + "px"); };
-  fit();
-  window.addEventListener("resize", fit);
+/* ================= تخزين دائم + تنبيه النسخة الاحتياطية =================
+   المتصفح بيقدر يمسح بيانات الموقع لوحده لما مكان الموبايل يتملى. بنطلب منه
+   يحفظها بشكل دائم (مفيش رسالة بتظهر للمستخدم)، وبنعرض شريط تنبيه واحد في
+   المرة: الأول إن التخزين مش شغال أصلًا، وبعده تنبيه هادي إن آخر نسخة
+   احتياطية بقالها أيام. */
+let _storage = { supported: false, granted: false };
+
+async function ensurePersistentStorage(){
+  try {
+    if (!navigator.storage || typeof navigator.storage.persist !== "function"){
+      _storage = { supported: false, granted: false };
+      return _storage;
+    }
+    let granted = false;
+    if (typeof navigator.storage.persisted === "function"){
+      try { granted = await navigator.storage.persisted(); } catch (e){ granted = false; }
+    }
+    if (!granted){
+      try { granted = await navigator.storage.persist(); } catch (e){ granted = false; }
+    }
+    _storage = { supported: true, granted: !!granted };
+  } catch (e){
+    _storage = { supported: false, granted: false };
+  }
+  return _storage;
 }
+function storageGranted(){ return !!(_storage && _storage.granted); }
+
+const BACKUP_WARN_DAYS = 3;
+const BK_SNOOZE_KEY = "smpos_bk_snooze";
+
+function lastBackupAt(){ const t = Number(S.settings && S.settings.lastBackup); return t > 0 ? t : 0; }
+function backupAgeDays(){ const t = lastBackupAt(); return t ? Math.floor((Date.now() - t) / 86400000) : null; }
+function backupAgeShort(){
+  const t = lastBackupAt();
+  if (!t) return "";
+  const d = backupAgeDays();
+  if (d <= 0) return "النهاردة";
+  if (d === 1) return "إمبارح";
+  return "بقالها " + num0(d) + " يوم";
+}
+function backupAgeText(){
+  const t = lastBackupAt();
+  if (!t) return "لسه ما عملتش نسخة احتياطية";
+  const d = backupAgeDays();
+  if (d <= 0) return "آخر نسخة احتياطية النهاردة";
+  if (d === 1) return "آخر نسخة احتياطية إمبارح";
+  return "آخر نسخة احتياطية بقالها " + num0(d) + " يوم";
+}
+/* التنبيه بيخص الشغل الحقيقي بس: محصلش بيع ولا مرة = مفيش حاجة تستاهل التنبيه */
+function backupIsStale(){
+  if (!(S.sales || []).length) return false;
+  const t = lastBackupAt();
+  if (!t) return true;
+  return (Date.now() - t) > BACKUP_WARN_DAYS * 86400000;
+}
+function backupSnoozedToday(){
+  try { return localStorage.getItem(BK_SNOOZE_KEY) === dayKey(new Date()); } catch (e){ return false; }
+}
+
+function warnEl(){ return document.getElementById("persistWarn"); }
+function layoutWarn(){
+  const el = warnEl();
+  if (!el || el.hidden){ document.body.classList.remove("has-warn"); return; }
+  document.body.classList.add("has-warn");
+  document.body.style.setProperty("--warnH", el.offsetHeight + "px");
+}
+function hideWarnBar(){
+  const el = warnEl();
+  if (el){ el.hidden = true; el.classList.remove("soft"); }
+  document.body.classList.remove("has-warn");
+}
+function paintWarnBar(kind){
+  const el = warnEl();
+  const t = document.getElementById("warnTxt"), a = document.getElementById("warnActs");
+  if (!el || !t || !a) return;
+  el.classList.toggle("soft", kind !== "persist");
+  if (kind === "persist"){
+    t.innerHTML = "<b>البيانات مش بتتحفظ على المتصفح ده.</b> مفيش تخزين دائم على الجهاز، فأي بيع أو تعديل ممكن يضيع أول ما تقفل الصفحة. اضغط «حفظ نسخة» قبل ما تقفل، وافتح الملف في Chrome أو Edge.";
+    a.innerHTML = '<button data-action="quickBackup">حفظ نسخة</button>';
+  } else {
+    const head = lastBackupAt() ? esc(backupAgeText()) : "لسه ما عملتش نسخة احتياطية";
+    t.innerHTML = "<b>" + head + ".</b> نزّل نسخة واحفظها بره الجهاز.";
+    a.innerHTML = '<button data-action="quickBackup">حفظ نسخة</button>' +
+      '<button class="wb-x" data-action="backupSnooze" title="بعدين" aria-label="بعدين">×</button>';
+  }
+  el.hidden = false;
+  layoutWarn();
+  /* الارتفاع بيتقاس تاني بعد ما الخطوط والالتفاف يستقروا، عشان المحتوى
+     ما يتقطعش تحت الشريط على الموبايل. */
+  requestAnimationFrame(layoutWarn);
+  setTimeout(layoutWarn, 260);
+  try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutWarn); } catch (e){}
+}
+function refreshWarnBar(){
+  if (!_persist){ paintWarnBar("persist"); return; }
+  if (!AUTH.user || S.locked || !backupIsStale() || backupSnoozedToday()){ hideWarnBar(); return; }
+  paintWarnBar("backup");
+}
+window.addEventListener("resize", () => layoutWarn());
 
 document.addEventListener("keydown", e => {
   if (e.key === "Escape"){ if (S.reloginAfterShiftSlip) ACTIONS.shiftDone(); else closeModal(); }
@@ -7855,7 +8093,8 @@ async function bootAuth(){
   try {
     await Store.init();
     _persist = await probePersistence();
-    if (!_persist) showPersistWarn();
+    try { await ensurePersistentStorage(); } catch (e){}
+    if (!_persist) paintWarnBar("persist");
     await loadState();
   } catch (e){
     document.getElementById("view").innerHTML = `<div class="card card-pad"><b>مشكلة في تحميل البيانات:</b> ${esc(e.message || e)}</div>`;
