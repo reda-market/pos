@@ -760,6 +760,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
 .sw{width:42px;height:42px;border-radius:50%;border:2px solid var(--card);padding:0;box-shadow:0 0 0 1px var(--line-strong);position:relative}
 .sw.on{box-shadow:0 0 0 3px var(--accent-text)}
 .sw.on::after{content:"\2713";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.65)}
+.sw-plain.on::after{content:none}
 .sw-custom{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:12px}
 .sw-pick{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--text-3)}
 .sw-pick input[type=color]{width:46px;height:44px;padding:2px;border:1px solid var(--line-strong);border-radius:10px;background:var(--card);cursor:pointer}
@@ -784,9 +785,11 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
 @media print{
   :root,:root[data-theme="dark"]{
     color-scheme:light;
-    --bg:#ffffff;--card:#ffffff;--surface-2:#ffffff;--surface-3:#ffffff;
-    --text:#000000;--text-2:#000000;--text-3:#111111;--muted:#333333;--muted-2:#444444;
-    --line:#000000;--line-2:#000000;--line-strong:#000000;
+    --bg:#ffffff!important;--card:#ffffff!important;--surface-2:#ffffff!important;--surface-3:#ffffff!important;
+    --hover:#ffffff!important;--chip-bg:#ffffff!important;--badge-bg:#ffffff!important;
+    --text:#000000!important;--text-2:#000000!important;--text-3:#111111!important;
+    --muted:#333333!important;--muted-2:#444444!important;--muted-faint:#555555!important;--chip-ink:#333333!important;
+    --line:#000000!important;--line-2:#000000!important;--line-strong:#000000!important;
   }
   .mode-opt,.sw,.sw-pick,.theme-grid,.pv,.rcpt-prev{display:none!important}
 }
@@ -798,7 +801,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
    الاختيار محفوظ على الجهاز (localStorage) وكمان لكل مستخدم لوحده. */
 (function () {
   var DKEY = "smpos_theme_v1", UKEY = "smpos_theme_user_";
-  var DEFAULTS = { mode: "light", accent: "#0d7a63" };
+  var DEFAULTS = { mode: "light", accent: "#0d7a63", surface: "" };
   var PRESETS = [
     { id: "green",  name: "أخضر",    hex: "#0d7a63" },
     { id: "teal",   name: "تركواز",  hex: "#0f6f8c" },
@@ -811,6 +814,15 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     { id: "slate",  name: "رمادي",   hex: "#4a5a63" }
   ];
   var SURF = { light: { bg: "#f4f6f4", card: "#ffffff" }, dark: { bg: "#0f1513", card: "#161d1a" } };
+  /* ألوان الخلفية/الكروت اللي المستخدم يختار منها */
+  var SURFACES = [
+    { id: "white",   name: "أبيض",       hex: "#ffffff" },
+    { id: "cream",   name: "عاجي",       hex: "#f7f2e7" },
+    { id: "grey",    name: "رمادي فاتح", hex: "#eef1f0" },
+    { id: "charcoal",name: "فحمي",       hex: "#1b2220" },
+    { id: "navy",    name: "كحلي",       hex: "#1b2433" },
+    { id: "black",   name: "أسود",       hex: "#0c0f0e" }
+  ];
 
   function hex2rgb(h) {
     var s = String(h == null ? "" : h).trim().replace(/^#/, "");
@@ -860,7 +872,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     return c;
   }
 
-  var state = { mode: DEFAULTS.mode, accent: DEFAULTS.accent, uid: null };
+  var state = { mode: DEFAULTS.mode, accent: DEFAULTS.accent, surface: DEFAULTS.surface, uid: null };
 
   function readKey(k) {
     try { var v = JSON.parse(localStorage.getItem(k) || "null"); return v && typeof v === "object" ? v : null; }
@@ -871,6 +883,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     var out = {};
     if (o && (o.mode === "light" || o.mode === "dark" || o.mode === "auto")) out.mode = o.mode;
     if (o && normHex(o.accent)) out.accent = normHex(o.accent);
+    if (o && Object.prototype.hasOwnProperty.call(o, "surface")) out.surface = normHex(o.surface) || "";
     return out;
   }
   function mqDark() {
@@ -882,17 +895,90 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     if (state.mode === "auto") return mqDark() ? "dark" : "light";
     return "light";
   }
+  /* الخلفية/الكروت: لو المستخدم اختار لون، بنشتق منه كل درجات الشاشة،
+     ولون الكتابة والخطوط بيقلب حسب فتحة/غُمق اللون نفسه (مش حسب الوضع بس). */
+  function surfaceOf(r) {
+    var base = normHex(state.surface);
+    if (!base) return null;
+    if (r === "dark") {
+      var c = lum(base) > 0.30 ? mix(base, "#0b0f0d", 0.92) : mix(base, "#0b0f0d", 0.45);
+      return { card: c, bg: mix(c, "#000000", 0.25) };
+    }
+    return { card: base, bg: mix(base, "#000000", 0.045) };
+  }
+  var SURF_PROPS = ["--card", "--bg", "--surface-2", "--surface-3", "--hover",
+    "--line", "--line-2", "--line-strong",
+    "--text", "--text-2", "--text-3", "--muted", "--muted-2", "--muted-faint",
+    "--chip-bg", "--chip-ink", "--badge-bg",
+    "--danger", "--danger-ink", "--danger-soft", "--danger-line",
+    "--warn", "--warn-ink", "--warn-soft", "--warn-line", "--warn-line-2", "--warn-hover", "--warn-bar",
+    "--info", "--info-soft", "--toast-bg", "--toast-ink", "--overlay", "--overlay-strong"];
+  function surfaceVars(card, bg) {
+    var ink = inkFor(card), dark = ink === "#ffffff";
+    var toward = dark ? "#ffffff" : "#000000";
+    var v = {};
+    v["--card"] = card;
+    v["--bg"] = bg;
+    v["--surface-2"] = mix(card, toward, dark ? 0.05 : 0.012);
+    v["--surface-3"] = mix(card, toward, dark ? 0.09 : 0.028);
+    v["--hover"] = mix(card, toward, dark ? 0.09 : 0.03);
+    v["--line"] = mix(card, toward, dark ? 0.17 : 0.11);
+    v["--line-2"] = mix(card, toward, dark ? 0.11 : 0.06);
+    v["--line-strong"] = mix(card, toward, dark ? 0.28 : 0.20);
+    v["--text"] = mix(ink, card, 0.04);
+    v["--text-2"] = mix(ink, card, 0.18);
+    v["--text-3"] = mix(ink, card, 0.32);
+    v["--muted"] = mix(ink, card, 0.44);
+    v["--muted-2"] = mix(ink, card, 0.52);
+    v["--muted-faint"] = mix(ink, card, 0.60);
+    v["--chip-bg"] = mix(card, toward, dark ? 0.11 : 0.045);
+    v["--chip-ink"] = mix(ink, card, 0.28);
+    v["--badge-bg"] = mix(card, toward, dark ? 0.11 : 0.04);
+    var danger = dark ? "#ff9a8c" : "#b23a30";
+    v["--danger"] = danger;
+    v["--danger-ink"] = inkFor(danger);
+    v["--danger-soft"] = mix(danger, card, dark ? 0.82 : 0.88);
+    v["--danger-line"] = mix(danger, card, dark ? 0.55 : 0.62);
+    var warn = dark ? "#f2b75e" : "#9a6100";
+    v["--warn"] = warn;
+    v["--warn-ink"] = warn;
+    v["--warn-soft"] = mix(warn, card, dark ? 0.80 : 0.86);
+    v["--warn-line"] = mix(warn, card, dark ? 0.58 : 0.62);
+    v["--warn-line-2"] = mix(warn, card, dark ? 0.48 : 0.52);
+    v["--warn-hover"] = mix(warn, card, dark ? 0.72 : 0.80);
+    v["--warn-bar"] = dark ? "#e0a53f" : "#d79a2b";
+    var info = dark ? "#a9c0f0" : "#2f4a8a";
+    v["--info"] = info;
+    v["--info-soft"] = mix(info, card, dark ? 0.80 : 0.88);
+    v["--toast-bg"] = dark ? mix(card, "#ffffff", 0.10) : "#16302a";
+    v["--toast-ink"] = dark ? "#eef4f0" : "#ffffff";
+    v["--overlay"] = dark ? "rgba(0,0,0,.62)" : "rgba(17,32,27,.42)";
+    v["--overlay-strong"] = dark ? "rgba(0,0,0,.66)" : "rgba(17,32,27,.45)";
+    return v;
+  }
+
   function apply() {
     var r = resolved(), root = document.documentElement, s = SURF[r], a = state.accent;
+    var cs = surfaceOf(r);
+    if (cs) s = cs;
     var ink = inkFor(a);
+    /* الغُمق بيتقاس بلون الخلفية نفسه: لو المستخدم اختار خلفية غامقة في الوضع الفاتح،
+       الكتابة الملونة لازم تفتح برضه عشان تفضل مقروءة. */
+    var ds = lum(s.card) < 0.35;
     var hover = shade(a, ink, 0.16);
-    var soft = r === "dark" ? mix(a, s.card, 0.78) : mix(a, s.card, 0.88);
-    var soft2 = r === "dark" ? mix(a, s.card, 0.66) : mix(a, s.card, 0.80);
-    var line = r === "dark" ? mix(a, s.card, 0.55) : mix(a, s.card, 0.66);
-    var lineStrong = r === "dark" ? mix(a, s.card, 0.40) : mix(a, s.card, 0.50);
-    var txt = textFor(a, soft, r === "dark");
+    var soft = ds ? mix(a, s.card, 0.78) : mix(a, s.card, 0.88);
+    var soft2 = ds ? mix(a, s.card, 0.66) : mix(a, s.card, 0.80);
+    var line = ds ? mix(a, s.card, 0.55) : mix(a, s.card, 0.66);
+    var lineStrong = ds ? mix(a, s.card, 0.40) : mix(a, s.card, 0.50);
+    var txt = textFor(a, soft, ds);
     root.setAttribute("data-theme", r);
     var p = root.style;
+    if (cs) {
+      var sv = surfaceVars(s.card, s.bg), sk;
+      for (sk in sv) { if (Object.prototype.hasOwnProperty.call(sv, sk)) p.setProperty(sk, sv[sk]); }
+    } else {
+      for (var si = 0; si < SURF_PROPS.length; si++) p.removeProperty(SURF_PROPS[si]);
+    }
     p.setProperty("--accent", a);
     p.setProperty("--accent-ink", ink);
     p.setProperty("--accent-ink-soft", rgba(ink, 0.82));
@@ -905,9 +991,9 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     p.setProperty("--accent-line-strong", lineStrong);
     p.setProperty("--ring", rgba(a, 0.14));
     p.setProperty("--ring-strong", rgba(a, 0.30));
-    p.setProperty("--auth-1", r === "dark" ? mix(a, s.bg, 0.45) : a);
-    p.setProperty("--auth-2", r === "dark" ? mix(a, s.bg, 0.62) : shade(a, ink, 0.22));
-    p.setProperty("--auth-3", r === "dark" ? mix(a, s.bg, 0.78) : mix(shade(a, ink, 0.22), "#000000", 0.35));
+    p.setProperty("--auth-1", ds ? mix(a, s.bg, 0.45) : a);
+    p.setProperty("--auth-2", ds ? mix(a, s.bg, 0.62) : shade(a, ink, 0.22));
+    p.setProperty("--auth-3", ds ? mix(a, s.bg, 0.78) : mix(shade(a, ink, 0.22), "#000000", 0.35));
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", s.card);
     try {
@@ -918,7 +1004,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     try { document.documentElement.style.colorScheme = r; } catch (e) {}
   }
   function save() {
-    var v = { mode: state.mode, accent: state.accent };
+    var v = { mode: state.mode, accent: state.accent, surface: state.surface || "" };
     writeKey(DKEY, v);
     if (state.uid) writeKey(UKEY + state.uid, v);
   }
@@ -926,6 +1012,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     var d = clean(readKey(DKEY));
     state.mode = d.mode || DEFAULTS.mode;
     state.accent = d.accent || DEFAULTS.accent;
+    state.surface = d.surface || "";
     apply();
   }
   function setUser(uid) {
@@ -934,6 +1021,7 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
       var u = clean(readKey(UKEY + state.uid));
       if (u.mode) state.mode = u.mode;
       if (u.accent) state.accent = u.accent;
+      if (u.surface !== undefined) state.surface = u.surface || "";
     }
     apply();
   }
@@ -941,21 +1029,23 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
     var p = clean(patch);
     if (p.mode) state.mode = p.mode;
     if (p.accent) state.accent = p.accent;
+    if (p.surface !== undefined) state.surface = p.surface;
     apply(); save();
   }
   function preview(patch) {
     var p = clean(patch);
     if (p.mode) state.mode = p.mode;
     if (p.accent) state.accent = p.accent;
+    if (p.surface !== undefined) state.surface = p.surface;
     apply();
   }
   function reset() {
-    state.mode = DEFAULTS.mode; state.accent = DEFAULTS.accent;
+    state.mode = DEFAULTS.mode; state.accent = DEFAULTS.accent; state.surface = DEFAULTS.surface;
     apply(); save();
   }
 
   window.POSTheme = {
-    PRESETS: PRESETS, DEFAULTS: DEFAULTS, state: state,
+    PRESETS: PRESETS, SURFACES: SURFACES, DEFAULTS: DEFAULTS, state: state,
     normHex: normHex, resolved: resolved, apply: apply,
     load: load, setUser: setUser, set: set, preview: preview, reset: reset
   };
@@ -2494,7 +2584,7 @@ ACTIONS.trialRenew = async d => {
 
 /* ================= الإعدادات: المظهر + بيانات الإيصال + التثبيت =================
    المظهر بيتحكم فيه POSTheme (اتعرّف فوق في الهيد قبل أول رسم). هنا الواجهة بس:
-   الوضع (فاتح/داكن/تلقائي)، لون البرنامج، بيانات المحل واللوجو على الإيصال،
+   الوضع (فاتح/داكن/تلقائي)، لون البرنامج، لون الخلفية والكروت، بيانات المحل واللوجو على الإيصال،
    وزرار تثبيت البرنامج على شاشة الموبايل. */
 function themeST(){ return (window.POSTheme ? POSTheme.state : { mode: "light", accent: "#0d7a63" }); }
 function themeModeName(m){ return m === "dark" ? "داكن" : m === "auto" ? "تلقائي" : "فاتح"; }
@@ -2502,6 +2592,13 @@ function themeSameHex(a, b){ return String(a || "").toLowerCase() === String(b |
 function themeNormHex(v){ return (window.POSTheme && POSTheme.normHex) ? POSTheme.normHex(v) : ""; }
 function themeSet(patch){ if (window.POSTheme) POSTheme.set(patch); }
 function themePreview(patch){ if (window.POSTheme) POSTheme.preview(patch); }
+function themeSurfaces(){ return (window.POSTheme && POSTheme.SURFACES) ? POSTheme.SURFACES : []; }
+/* اللون الظاهر دلوقتي للخلفية: اللي اختاره المستخدم، أو أبيض/غامق حسب الوضع */
+function themeSurfaceNow(){
+  const st = themeST();
+  if (st.surface) return st.surface;
+  return (window.POSTheme && POSTheme.resolved && POSTheme.resolved() === "dark") ? "#161d1a" : "#ffffff";
+}
 
 function isStandalone(){
   try {
@@ -2583,6 +2680,7 @@ function renderSettings(){
   const canShop = canManageShop();
   const st = themeST();
   const presets = (window.POSTheme ? POSTheme.PRESETS : []);
+  const surfaces = themeSurfaces();
   const s = S.settings;
   const inst = installState();
   view.innerHTML = `
@@ -2590,7 +2688,7 @@ function renderSettings(){
       <div class="row-between" style="gap:10px;flex-wrap:wrap;align-items:flex-start">
         <div style="min-width:0">
           <div class="section-title" style="margin:0">المظهر</div>
-          <div class="help" style="margin:5px 0 0">فاتح أو داكن أو تلقائي زي الموبايل، ولون البرنامج اللي تحبه. الإعداد محفوظ على الجهاز ده، وكل مستخدم بيلاقي اختياره.</div>
+          <div class="help" style="margin:5px 0 0">فاتح أو داكن أو تلقائي زي الموبايل، ولون البرنامج اللي تحبه، ولون الخلفية والكروت. الإعداد محفوظ على الجهاز ده، وكل مستخدم بيلاقي اختياره.</div>
         </div>
         <span class="badge badge-ok">الوضع: ${themeModeName(st.mode)}</span>
       </div>
@@ -2607,6 +2705,18 @@ function renderSettings(){
         <label class="sw-pick"><input type="color" id="themeCustom" value="${esc(st.accent)}" data-input="themeAccentLive" data-change="themeAccentPick" aria-label="لون مخصص"><span>أي لون</span></label>
         <label class="field" style="margin:0;flex:1 1 168px"><span>كود اللون</span><input class="input input-sm mono" id="themeHex" dir="ltr" value="${esc(st.accent)}" data-enter="themeHexGo" maxlength="7" placeholder="#0d7a63" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
         <button class="btn btn-sm" data-action="themeReset">رجّع الأخضر</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row-between" style="gap:10px;flex-wrap:wrap">
+        <div class="section-title" style="font-size:13.5px;margin:0">لون الخلفية والكروت</div>
+        <span class="badge" style="background:var(--chip-bg);color:var(--chip-ink)"><i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(themeSurfaceNow())};box-shadow:0 0 0 1px var(--line-strong)"></i>اللون الحالي</span>
+      </div>
+      <div class="help" style="margin:5px 0 10px">ده الأبيض اللي ورا المنتجات والكروت والشاشات كلها. لو اخترت لون غامق، لون الكتابة والخطوط بيقلب فاتح لوحده عشان يفضل مقروء.</div>
+      <div class="sw-row">${surfaces.map(p => `<button class="sw sw-plain${themeSameHex(p.hex, themeSurfaceNow()) ? " on" : ""}" style="background:${p.hex}" data-action="themeSurface" data-hex="${p.hex}" title="${esc(p.name)}" aria-label="${esc(p.name)}"></button>`).join("")}</div>
+      <div class="sw-custom">
+        <label class="sw-pick"><input type="color" id="surfaceCustom" value="${esc(themeSurfaceNow())}" data-input="themeSurfaceLive" data-change="themeSurfacePick" aria-label="لون خلفية مخصص"><span>أي لون</span></label>
+        <label class="field" style="margin:0;flex:1 1 168px"><span>كود اللون</span><input class="input input-sm mono" id="surfaceHex" dir="ltr" value="${esc(themeSurfaceNow())}" data-enter="themeSurfaceHexGo" maxlength="7" placeholder="#ffffff" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+        <button class="btn btn-sm" data-action="themeSurfaceReset">رجّع الأبيض</button>
       </div>
       <div style="margin-top:14px">${themePreviewHTML()}</div>
       <p class="help" style="margin:10px 0 0">الإيصالات وبطاقات الأسعار بتتطبع أسود على أبيض مهما كان الوضع، عشان الطابعة الحرارية.</p>
@@ -2669,6 +2779,32 @@ ACTIONS.themeReset = () => {
   if (window.POSTheme) POSTheme.reset();
   renderSettings();
   toast("رجّعنا الوضع واللون الافتراضي");
+};
+function themeSurfaceGo(hex){
+  const y = window.scrollY || 0;
+  themeSet({ surface: hex });
+  renderSettings();
+  try { window.scrollTo(0, y); } catch (e){}
+}
+ACTIONS.themeSurface = (d) => themeSurfaceGo(d.hex);
+INPUTS.themeSurfaceLive = (v) => {
+  const hex = themeNormHex(v);
+  if (!hex) return;
+  themePreview({ surface: hex });
+  $$(".sw").forEach(b => b.classList.toggle("on", themeSameHex(b.dataset.hex, hex)));
+  const h = document.getElementById("surfaceHex");
+  if (h) h.value = hex;
+};
+CHANGES.themeSurfacePick = (v) => { const hex = themeNormHex(v); if (!hex) return; themeSurfaceGo(hex); };
+ENTERS.themeSurfaceHexGo = (v) => {
+  const hex = themeNormHex(v);
+  if (!hex){ toast("اكتب كود لون زي #ffffff", "err"); return; }
+  themeSurfaceGo(hex);
+  toast("لون الخلفية اتغير");
+};
+ACTIONS.themeSurfaceReset = () => {
+  themeSurfaceGo("");
+  toast("رجّعنا الخلفية البيضاء");
 };
 ACTIONS.installApp = async () => {
   const p = window.__posInstallPrompt;
