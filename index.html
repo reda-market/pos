@@ -3452,7 +3452,7 @@ ACTIONS.closeCart = () => setCartOpen(false);
    خارجية ولا CDN، عشان التطبيق يفضل ملف واحد شغال أوفلاين. الكود اللي بيتقرأ
    بيدخل على نفس مسار قارئ الباركود بالظبط: addByBarcode. */
 const CAM_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"];
-var camState = null, camDone = false;
+var camState = null, camDone = false, camSeq = 0, camOpening = false;
 
 function camApi(){ return (typeof window.BarcodeDetector === "function") ? window.BarcodeDetector : null; }
 function camEnvOk(){ return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
@@ -3462,6 +3462,7 @@ const CAM_FOOT_LIVE = '<button class="btn" data-action="closeModal">إغلاق</
 const CAM_FOOT_RETRY = '<button class="btn btn-primary" data-action="camRetry">حاول تاني</button><button class="btn" data-action="closeModal">إغلاق</button>';
 
 function camStop(){
+  camSeq++;                       /* أي camStart لسه مستني الإذن يلغي نفسه */
   const st = camState;
   camState = null;
   if (!st) return;
@@ -3529,6 +3530,7 @@ function camFail(e){
 }
 
 async function camStart(){
+  const my = ++camSeq;
   const video = document.getElementById("camVideo");
   const msg = document.getElementById("camMsg");
   if (!video) return;
@@ -3548,9 +3550,9 @@ async function camStart(){
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
     });
   } catch (e){ return camFail(e); }
-  /* الشاشة اتقفلت وهو بيسأل على الإذن */
-  if (!document.getElementById("camVideo")){
-    try { stream.getTracks().forEach(t => t.stop()); } catch (e){}
+  /* الشاشة اتقفلت أو اتعمل فتح تاني وهو بيسأل على الإذن */
+  if (!document.getElementById("camVideo") || my !== camSeq){
+    try { stream.getTracks().forEach(t => { try { t.stop(); } catch (e){} }); } catch (e){}
     return;
   }
   const st = { stream: stream, detector: null, timer: null };
@@ -3573,6 +3575,7 @@ async function camStart(){
   catch (e){
     try { st.detector = new D(); } catch (e2){ return camFail({ name: "NoDetector" }); }
   }
+  if (my !== camSeq){ try { stream.getTracks().forEach(t => t.stop()); } catch (e){} return; }
   camHintEl("ثبّت الباركود جوه الإطار");
   camLoop(st);
 }
@@ -3612,8 +3615,10 @@ function camHit(code){
 }
 
 async function openCamScan(){
+  if (camState || camOpening) return;   /* الكاميرا شغالة أو بنفتحها بالفعل */
   if (!camApi()) return camUnsupported();
   if (!camEnvOk()) return camEnvBad();
+  camOpening = true;
   camStop();
   camDone = false;
   camSheet(`<div class="cam-wrap" id="camWrap">
@@ -3623,7 +3628,7 @@ async function openCamScan(){
     </div>
     <div class="cam-msg" id="camMsg" hidden></div>
     <div class="help" id="camHelp" style="margin-top:10px">قرّب الموبايل من الباركود وخليه جوه الإطار. أول ما يتقرأ، الكاميرا بتتقفل والصنف بيتضاف لوحده — ولو الصنف بالوزن أو بالقطعة، بيطلب الكمية زي قارئ الباركود.</div>`);
-  await camStart();
+  try { await camStart(); } finally { camOpening = false; }
 }
 ACTIONS.camScan = () => { openCamScan(); };
 ACTIONS.camRetry = () => { openCamScan(); };
