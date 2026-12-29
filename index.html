@@ -4831,7 +4831,7 @@ function dayFigures(day){
   );
   const cashIn = sum(rets.filter(r => r.method === "exchange" && r.diff > 0), r => r.diff);
   const creditRefunds = sum(rets.filter(r => r.method === "credit"), r => r.returnedTotal);
-  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, count: sales.filter(s => s.kind !== "service").length, cashCount: sales.filter(s => (s.payment === "cash" || s.payment === "split") && s.kind !== "service").length };
+  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, payBreak: payBreakRows(sales), count: sales.filter(s => s.kind !== "service").length, cashCount: sales.filter(s => (s.payment === "cash" || s.payment === "split") && s.kind !== "service").length };
 }
 function closeForDay(day){ return S.closes.filter(c => c.day === day).sort((a, b) => b.ts - a.ts)[0] || null; }
 
@@ -4893,7 +4893,8 @@ function renderClose(){
             <td style="text-align:left"><button class="btn btn-sm" data-action="viewClose" data-id="${c.id}">عرض</button></td>
           </tr>`).join("")}</tbody></table></div>` : `<div class="empty">لسه مفيش تقفيلات</div>`}
       </div>
-    </div>`;
+    </div>
+    ${payBreakHTML(f.payBreak, f.count, "طرق الدفع في اليوم", "الكاش بس هو اللي بيتحسب في الدرج. الفيزا والآجل وأي محفظة بتتسجل هنا للمطابقة مع الفواتير.")}`;
 }
 function updateCloseCalc(){
   const f = dayFigures(todayKey());
@@ -4928,6 +4929,7 @@ ACTIONS.saveClose = async () => {
     id: "cl_" + no, no, day, ts: Date.now(),
     float, expected, counted, diff: round2(counted - expected),
     cashSales: f.cashSales, visaSales: f.visaSales, creditSales: f.creditSales,
+    payBreak: f.payBreak,
     cashRefunds: f.cashRefunds, cashIn: f.cashIn, creditRefunds: f.creditRefunds, walletCash: f.walletCash || 0,
     salesCount: f.count, cashCount: f.cashCount, returnsCount: f.rets.length,
     note: String(S.closeNote || "").trim()
@@ -4968,6 +4970,7 @@ function closeHTML(rec){
         <tr><td>مبيعات فيزا</td><td class="num">${moneyBare(rec.visaSales)}</td></tr>
         <tr><td>مبيعات آجل</td><td class="num">${moneyBare(rec.creditSales)}</td></tr>
         <tr><td>مرتجعات على الحساب</td><td class="num">${moneyBare(rec.creditRefunds || 0)}</td></tr>
+        ${Array.isArray(rec.payBreak) ? rec.payBreak.map(r => `<tr><td>مبيعات ${esc(r.name)} (${num0(r.count)} فاتورة)</td><td class="num">${moneyBare(r.total)}</td></tr>`).join("") : ""}
       </tbody>
     </table></div>
     <div class="stmt-foot"><span>${rec.diff === 0 ? "الدرج مطابق" : rec.diff > 0 ? "زيادة في الدرج" : "عجز في الدرج"}</span><span>${rec.diff === 0 ? money(0) : money(Math.abs(rec.diff))}</span></div>
@@ -6977,6 +6980,32 @@ ACTIONS.printSupplierStmt = d => { const s = supplierById(d.id); if (s) printHTM
 
 /* ================= تسليم الشفت ================= */
 function shiftSum(arr, f){ return round2(arr.reduce((a, x) => a + f(x), 0)); }
+/* تفصيل الفواتير على طرق الدفع اللي البرنامج شغال بيها فعلاً (كاش/فيزا/آجل/محافظ).
+   الكاش هو الوحيد اللي بيدخل الدرج؛ الباقي بيتسجل للمطابقة بس. */
+function payBreakRows(sales){
+  const rows = payMethods().map(m => ({ id: m.id, name: m.name, kind: m.kind || "other", count: 0, total: 0 }));
+  const by = {};
+  rows.forEach(r => { by[r.id] = r; });
+  const add = (id, amt, cnt) => {
+    const r = by[id];
+    if (!r) return;
+    r.total = round2(r.total + (Number(amt) || 0));
+    r.count += (cnt ? 1 : 0);
+  };
+  sales.forEach(s => {
+    const pay = s.payment;
+    if (pay === "split"){
+      if (Number(s.cashAmount)) add("cash", Number(s.cashAmount), 1);
+      if (Number(s.creditAmount)) add("credit", Number(s.creditAmount), 1);
+      return;
+    }
+    if (pay === "credit"){ add("credit", s.total, 1); return; }
+    if (pay === "cash"){ add("cash", s.total, 1); return; }
+    if (isWalletPay(pay)){ add(pay, Number(s.collected) || s.total, 1); return; }
+    add(pay, s.total, 1);
+  });
+  return rows;
+}
 function shiftFigures(fromTs, toTs){
   const inRange = ts => ts >= fromTs && (!toTs || ts <= toTs);
   const sales = S.sales.filter(x => inRange(x.ts));
@@ -6995,7 +7024,30 @@ function shiftFigures(fromTs, toTs){
     if (x.payDir === "in") m.in = round2(m.in + (Number(x.serviceAmount) || 0));
     else m.out = round2(m.out + (Number(x.serviceAmount) || 0));
   });
-  return { sales, rets, cashSales, creditSales, walletCash, cashRefunds, cashIn, wallet, count: sales.filter(x => x.kind !== "service").length };
+  return { sales, rets, cashSales, creditSales, walletCash, cashRefunds, cashIn, wallet, payBreak: payBreakRows(sales), count: sales.filter(x => x.kind !== "service").length };
+}
+function payBreakHTML(rows, invoices, title, note){
+  const list = Array.isArray(rows) ? rows : [];
+  const total = round2(list.reduce((a, r) => a + (Number(r.total) || 0), 0));
+  const lines = list.map(r => `<tr>
+      <td class="small">${esc(r.name)}${r.id === "cash" ? ` <span class="tiny muted">· الدرج</span>` : ""}</td>
+      <td class="num">${num0(r.count)}</td>
+      <td class="num bold">${moneyBare(r.total)}</td>
+    </tr>`).join("");
+  return `<div class="card card-pad" style="margin-top:16px">
+    <div class="row-between" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <div class="section-title" style="margin:0">${esc(title || "طرق الدفع في الشفت")}</div>
+      <span class="badge badge-ok">الفواتير: ${num0(invoices || 0)}</span>
+    </div>
+    <div class="scroll-x"><table class="tbl mini-table">
+      <thead><tr><th>الطريقة</th><th class="num">فواتير</th><th class="num">الإجمالي</th></tr></thead>
+      <tbody>${lines}</tbody>
+      <tfoot><tr>
+        <td class="bold">الإجمالي</td><td class="num"></td><td class="num bold">${moneyBare(total)}</td>
+      </tr></tfoot>
+    </table></div>
+    <div class="help" style="margin:10px 0 0">${esc(note || "الكاش بس هو اللي بيتحسب في الدرج. الفيزا والآجل وأي محفظة بتتسجل هنا للمطابقة، ومش بتزود النقدية.")}</div>
+  </div>`;
 }
 function renderShift(){
   const open = S.openShift;
@@ -7056,8 +7108,7 @@ function renderShift(){
         <div class="row-between" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line-strong)">
           <span class="bold">المتوقع في الدرج</span><span class="bold mono" style="font-size:17px">${money(expected)}</span></div>
         ${expected < 0 ? `<div class="help" style="color:var(--warn);margin-top:6px">الدرج مدين للمحافظ بـ ${money(Math.abs(expected))} — الكاشير سلّم محفظة أكتر ما استلم.</div>` : ""}
-        <div class="divider"></div>
-        <div class="row-between small"><span class="muted">آجل اتسجل في الشفت</span><span class="bold">${money(f.creditSales)}</span></div>
+        <div class="help" style="margin-top:8px">الدرج بيتحسب من الكاش بس. الفيزا والآجل والمحافظ بتتسجل تحت في طرق الدفع، مش بتزود النقدية.</div>
       </div>
       <div class="card card-pad">
         <div class="section-title">المحافظ والخدمات في الشفت</div>
@@ -7069,7 +7120,8 @@ function renderShift(){
           </div>`;
         }).join("") : `<div class="empty">مفيش حركات محافظ في الشفت ده</div>`}
       </div>
-    </div>`;
+    </div>
+    ${payBreakHTML(f.payBreak, f.count)}`;
 }
 ACTIONS.shiftOpen = async () => {
   if (!AUTH.user || !canOpen("shift")){ toast("الحساب ده مش مسموح له يفتح شفت", "err"); return; }
@@ -7133,7 +7185,7 @@ ACTIONS.shiftSave = async () => {
   const rec = Object.assign({}, open, {
     closedAt: Date.now(), expected, counted, diff: round2(counted - expected),
     cashSales: f.cashSales, cashRefunds: f.cashRefunds, cashIn: f.cashIn, walletCash: f.walletCash,
-    creditSales: f.creditSales, count: f.count, wallet: f.wallet,
+    creditSales: f.creditSales, count: f.count, wallet: f.wallet, payBreak: f.payBreak,
     receivedBy: nextUser ? nextUser.name : "", receivedByUserId: nextUser ? nextUser.id : "", note
   });
   await Store.put("shifts", rec);
@@ -7187,6 +7239,13 @@ function shiftSlipHTML(x){
         <tr><td>آجل اتسجل في الشفت</td><td class="num">${moneyBare(x.creditSales)}</td></tr>
       </tbody>
     </table></div>
+    ${Array.isArray(x.payBreak) && x.payBreak.length ? `<div class="scroll-x" style="margin-top:8px"><table>
+      <thead><tr><th>طريقة الدفع</th><th class="num">فواتير</th><th class="num">الإجمالي</th></tr></thead>
+      <tbody>
+        ${x.payBreak.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${num0(r.count)}</td><td class="num">${moneyBare(r.total)}</td></tr>`).join("")}
+        <tr class="stmt-open"><td><b>إجمالي الفواتير</b></td><td class="num"></td><td class="num bold">${moneyBare(round2(x.payBreak.reduce((a, r) => a + (Number(r.total) || 0), 0)))}</td></tr>
+      </tbody>
+    </table></div>` : ""}
     ${x.wallet && Object.keys(x.wallet).length ? `<div class="stmt-note">المحافظ: ${Object.keys(x.wallet).map(k => `${esc(payName(k))} — سحب ${moneyBare(x.wallet[k].out)}، تحويل ${moneyBare(x.wallet[k].in)}، عمولة ${moneyBare(x.wallet[k].fee)}`).join(" · ")}</div>` : ""}
     ${x.note ? `<div class="stmt-note">ملاحظة: ${esc(x.note)}</div>` : ""}
     <div class="stmt-foot"><span>توقيع المسلِّم</span><span>توقيع المستلم</span></div>
