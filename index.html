@@ -1633,6 +1633,7 @@ function toast(msg, kind){
 }
 
 function openModal(title, bodyHTML, footHTML, wide){
+  if (activeSpeech) stopSpeech("تم إيقاف التسجيل عند فتح شاشة تانية");
   document.getElementById("modalTitle").textContent = title;
   const mb = document.getElementById("modalBody");
   mb.innerHTML = bodyHTML;
@@ -1650,7 +1651,11 @@ function openModal(title, bodyHTML, footHTML, wide){
   const first = document.querySelector("#modalBody input, #modalBody select");
   if (first) setTimeout(() => first.focus(), 60);
 }
-function closeModal(){ document.getElementById("overlay").classList.remove("open"); }
+function closeModal(){
+  if (S.reloginAfterShiftSlip){ S.reloginAfterShiftSlip = false; clearSession(); AUTH.user = null; showAuth("cashier"); }
+  if (activeSpeech) stopSpeech("تم إيقاف التسجيل");
+  document.getElementById("overlay").classList.remove("open");
+}
 document.getElementById("modalClose").addEventListener("click", closeModal);
 document.getElementById("overlay").addEventListener("mousedown", e => {
   if (e.target.id === "overlay") closeModal();
@@ -1698,6 +1703,7 @@ const PERM_LABELS = {
 const ALL_PERMS = Object.keys(PERM_LABELS);
 const CASHIER_DEFAULT = ["pos", "invoice"];
 const SESSION_KEY = "smpos_session_v1";
+const CASHIER_MODE_KEY = "smpos_cashier_mode_v1";
 const TRIAL_HOURS = 24;
 const TRIAL_USER = "trial";
 const TRIAL_PASS = "trial";
@@ -1948,20 +1954,30 @@ function permsOf(u){
 }
 /* إعدادات المحل (الاسم واللوجو والإيصال وطرق الدفع والترخيص) للمدير بس.
    المظهر (الوضع واللون) لكل مستخدم. */
-function canManageShop(){
-  const u = AUTH.user;
-  if (!u) return false;
-  if (isAdmin(u)) return true;
-  return permsOf(u).indexOf("backup") >= 0;
+const LOCKED_MANAGER_VIEWS = ["purchases","stock","people","reports","close","backup","users","settings"];
+function canManageShopUser(u){
+  return !!u && (isAdmin(u) || permsOf(u).indexOf("backup") >= 0);
+}
+function canManageShop(){ return canManageShopUser(AUTH.user); }
+function managerModeBlocked(action){
+  if (!S.locked) return false;
+  toast(action || "وضع الكاشير شغال — سجّل دخول المدير الأول", "err");
+  return true;
+}
+function cashierModePersist(on){
+  S.locked = !!on;
+  try { if (S.locked) localStorage.setItem(CASHIER_MODE_KEY, "1"); else localStorage.removeItem(CASHIER_MODE_KEY); } catch (e){}
 }
 function canOpen(viewName){
   const u = AUTH.user;
   if (!u) return false;                   /* مفيش حد داخل: مفيش صلاحيات */
+  if (S.locked && LOCKED_MANAGER_VIEWS.indexOf(viewName) >= 0) return false;
   if (viewName === "settings") return true;   /* المظهر والإيصال والتثبيت للكل */
   if (viewName === "users") return isAdmin(u) || isTrialUser(u);
   return permsOf(u).indexOf(viewName) >= 0;
 }
 function firstAllowed(){
+  if (S.locked) return canOpen("pos") ? "pos" : null;
   const order = ["pos","products","invoice","purchases","stock","people","reports","close","shift","backup"];
   return order.find(v => canOpen(v)) || "pos";
 }
@@ -2012,12 +2028,13 @@ function clearSession(){
 /* ---------- شاشة الدخول ---------- */
 function loginHTML(){
   const lic = isLicensed();
+  const cashierLogin = !!S.locked;
   return `
     <div class="auth-brand">
       <div class="mk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-1.5 11a2 2 0 0 1-2 1.8H6.5a2 2 0 0 1-2-1.8L3 9z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg></div>
       <div class="brand-txt">
         <h2 class="auth-title">${esc(S.settings.shopName || "نظام إدارة المحل")}</h2>
-        <div class="auth-sub">ادخل باسم المستخدم وكلمة السر</div>
+        <div class="auth-sub">${cashierLogin ? "ادخل باسم المستخدم وكلمة السر عشان تفتح الكاشير" : "ادخل باسم المستخدم وكلمة السر"}</div>
       </div>
     </div>
     ${AUTH_FLASH ? `<div class="auth-ok">${esc(AUTH_FLASH)}</div>` : ""}
@@ -2027,8 +2044,8 @@ function loginHTML(){
     <label class="f"><span>كلمة السر</span>
       <input id="authPass" type="password" autocomplete="current-password" data-enter="authGo"></label>
     <button class="auth-btn" data-action="authGo">دخول</button>
-    ${(!lic && trialActive()) ? `<button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل مجانًا</button>` : ""}
-    ${lic ? "" : `<button class="auth-link" data-action="licenceOpen">عندك كود تفعيل؟</button>`}
+    ${(!cashierLogin && !lic && trialActive()) ? `<button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل مجانًا</button>` : ""}
+    ${cashierLogin || lic ? "" : `<button class="auth-link" data-action="licenceOpen">عندك كود تفعيل؟</button>`}
     <div class="auth-note">${lic
       ? ("نسخة كاملة مفعّلة على الجهاز ده" + (LICENCE.data && LICENCE.data.name ? " — مرخّصة لـ " + esc(LICENCE.data.name) : "") + ".")
       : "التجربة بتفتح كل شاشات البرنامج ٢٤ ساعة من أول فتح على الجهاز ده، وبعدها البرنامج بيقف ويطلب كود التفعيل."}</div>`;
@@ -2080,7 +2097,22 @@ async function submitLogin(username, password){
   catch (e){ r = { ok: false, reason: "حصلت مشكلة في القراءة. جرّب تاني." }; }
   if (btn){ btn.disabled = false; btn.textContent = "دخول"; }
   if (r.ok){
+    if (S.locked && canManageShopUser(r.user)) cashierModePersist(false);
     AUTH.user = r.user;
+    if (S.locked && !canOpen("pos")){
+      AUTH.user = null;
+      const e = document.getElementById("authErr");
+      if (e){ e.textContent = "الحساب ده مش مسموح له يفتح شاشة الكاشير. كلم المدير عشان يظبط الصلاحيات."; e.style.display = "block"; }
+      const pw = document.getElementById("authPass"); if (pw) pw.value = "";
+      return;
+    }
+    if (S.locked && S.openShift && S.openShift.cashierUserId && S.openShift.cashierUserId !== r.user.id){
+      AUTH.user = null;
+      const e = document.getElementById("authErr");
+      if (e){ e.textContent = "فيه شفت مفتوح باسم كاشير تاني. لازم يتقفل ويتسلم الأول."; e.style.display = "block"; }
+      const pw = document.getElementById("authPass"); if (pw) pw.value = "";
+      return;
+    }
     try { if (window.POSTheme) POSTheme.setUser(r.user.id); } catch (e){}
     S.users = await usersAll();
     saveSession(r.user);
@@ -2130,6 +2162,7 @@ ACTIONS.copyDevice = () => {
 };
 
 ACTIONS.licenceOpen = () => {
+  if (managerModeBlocked("الترخيص مقفول في وضع الكاشير — افتح المدير الأول")) return;
   if (!document.body.classList.contains("auth-pending") && !canManageShop()){ toast("الترخيص بيديره المدير من حسابه", "err"); return; }
   if (isLicensed()){
     openModal("النسخة", `<div class="help" style="margin:0 0 12px;line-height:1.8">النسخة الكاملة مفعّلة على الجهاز ده.<br>مرخّصة لـ <b>${esc(LICENCE.data.name)}</b>${LICENCE.data.issued ? " · " + esc(LICENCE.data.issued) : ""}.</div>${deviceBoxHTML()}`,
@@ -2186,13 +2219,15 @@ function paintUserChip(){
   const nm = document.getElementById("userName"), av = document.getElementById("userAv");
   if (nm) nm.textContent = u.name + (isAdmin(u) ? " · مدير" : "");
   if (av) av.textContent = String(u.name || "?").trim().charAt(0);
+  const chip = document.getElementById("userChip");
+  if (chip) chip.title = S.locked ? "فتح المدير بتسجيل الدخول" : "حسابك";
 }
 function paintTrialBar(){
   const bar = document.getElementById("trialBar");
   if (!bar) return;
   const on = !isLicensed() && trialActive();
   const tb = document.querySelector('.tb-act[data-action="licenceOpen"]');
-  if (tb) tb.hidden = !canManageShop();
+  if (tb) tb.hidden = S.locked || !canManageShop();
   document.body.classList.toggle("has-trial", on);
   bar.hidden = !on;
   if (!on) return;
@@ -2217,6 +2252,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) auth
 ACTIONS.userMenu = () => {
   const u = AUTH.user;
   if (!u) return;
+  if (S.locked){ openManagerLogin(); return; }
   openModal("حسابك", `
     <div class="row" style="gap:11px;align-items:center;margin-bottom:12px">
       <span class="user-chip" style="pointer-events:none;max-width:none"><span class="av">${esc(String(u.name || "?").charAt(0))}</span><span class="nm">${esc(u.name)}</span></span>
@@ -2236,15 +2272,16 @@ ACTIONS.userMenu = () => {
      <button class="btn" data-action="myPassOpen">تغيير كلمة سري</button>
      <button class="btn btn-danger" data-action="logout">خروج</button>`);
 };
-ACTIONS.usersOpen = () => { closeModal(); go("users"); };
-ACTIONS.settingsOpen = () => { closeModal(); go("settings"); };
+ACTIONS.usersOpen = () => { if (managerModeBlocked()) return; closeModal(); go("users"); };
+ACTIONS.settingsOpen = () => { if (managerModeBlocked()) return; closeModal(); go("settings"); };
 ACTIONS.myPassOpen = () => { closeModal(); openPassForm(AUTH.user, true); };
 ACTIONS.logout = () => {
+  if (managerModeBlocked("تغيير المستخدم مقفول في وضع الكاشير")) return;
   openModal("خروج من الحساب", `<div class="help">هترجع لشاشة الدخول. البيانات بتفضل على الجهاز زي ما هي.</div>`,
     `<button class="btn btn-primary" data-action="logoutNow">خروج</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 };
-ACTIONS.logoutNow = () => { closeModal(); clearSession(); try { if (window.POSTheme) POSTheme.setUser(null); } catch (e){} showAuth("login"); };
+ACTIONS.logoutNow = () => { if (managerModeBlocked("تغيير المستخدم مقفول في وضع الكاشير")) return; closeModal(); clearSession(); try { if (window.POSTheme) POSTheme.setUser(null); } catch (e){} showAuth("login"); };
 
 /* ---------- شاشة المستخدمين ---------- */
 function userRowHTML(u){
@@ -2329,9 +2366,10 @@ function openUserForm(u){
     `<button class="btn btn-primary" data-action="userSave" data-id="${u ? u.id : ""}">حفظ</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 }
-ACTIONS.userNew = () => openUserForm(null);
-ACTIONS.userEdit = d => { const u = S.users.find(x => x.id === d.id); if (u) openUserForm(u); };
+ACTIONS.userNew = () => { if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return; openUserForm(null); };
+ACTIONS.userEdit = d => { if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return; const u = S.users.find(x => x.id === d.id); if (u) openUserForm(u); };
 ACTIONS.userSave = async d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   const g = id => String((document.getElementById(id) || {}).value || "").trim();
   const name = g("u_name"), uname = g("u_user").toLowerCase(), pass = g("u_pass"), role = g("u_role");
   const perms = Array.from(document.querySelectorAll("#u_perms input:checked")).map(x => x.value);
@@ -2364,8 +2402,9 @@ function openPassForm(u, self){
     `<button class="btn btn-primary" data-action="passSave" data-id="${u.id}" data-self="${self ? 1 : 0}">حفظ</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 }
-ACTIONS.passOpen = d => { const u = S.users.find(x => x.id === d.id); if (u) openPassForm(u, false); };
+ACTIONS.passOpen = d => { if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return; const u = S.users.find(x => x.id === d.id); if (u) openPassForm(u, false); };
 ACTIONS.passSave = async d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   const g = id => String((document.getElementById(id) || {}).value || "");
   const u = S.users.find(x => x.id === d.id);
   if (!u) return;
@@ -2383,6 +2422,7 @@ ACTIONS.passSave = async d => {
   toast("اتغيرت كلمة السر");
 };
 ACTIONS.userToggle = async d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   const u = S.users.find(x => x.id === d.id);
   if (!u) return;
   if (AUTH.user && AUTH.user.id === u.id) return toast("مش ممكن توقف حسابك إنت", "err");
@@ -2392,6 +2432,7 @@ ACTIONS.userToggle = async d => {
   toast(u.active === false ? "اتشغل الحساب" : "اتوقف الحساب");
 };
 ACTIONS.userDel = d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   const u = S.users.find(x => x.id === d.id);
   if (!u) return;
   if (AUTH.user && AUTH.user.id === u.id) return toast("مش ممكن تمسح حسابك إنت", "err");
@@ -2401,11 +2442,13 @@ ACTIONS.userDel = d => {
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 };
 ACTIONS.userDelYes = async d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   await Store.del("users", d.id);
   S.users = await usersAll();
   closeModal(); renderUsers(); toast("اتمسح المستخدم");
 };
 ACTIONS.trialRenew = async d => {
+  if (managerModeBlocked("إدارة المستخدمين مقفولة في وضع الكاشير")) return;
   const u = S.users.find(x => x.id === d.id);
   if (!u) return;
   await Store.put("users", Object.assign({}, u, { trialUntil: Date.now() + TRIAL_HOURS * 3600000, active: true }));
@@ -2606,12 +2649,14 @@ ACTIONS.installApp = async () => {
   renderSettings();
 };
 ACTIONS.shopLogoClear = async () => {
+  if (managerModeBlocked("إعدادات المحل مقفولة في وضع الكاشير")) return;
   if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); return; }
   await saveSettings({ shopLogo: "" });
   renderSettings();
   toast("اللوجو اتشال");
 };
 ACTIONS.saveShopBrand = async () => {
+  if (managerModeBlocked("إعدادات المحل مقفولة في وضع الكاشير")) return;
   if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); return; }
   const g = id => ((document.getElementById(id) || {}).value || "").trim();
   await saveSettings({
@@ -2623,6 +2668,7 @@ ACTIONS.saveShopBrand = async () => {
   toast("اتحفظت بيانات الإيصال");
 };
 CHANGES.shopLogoPick = (v, d, el) => {
+  if (managerModeBlocked("إعدادات المحل مقفولة في وضع الكاشير")){ if (el) el.value = ""; return; }
   if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); if (el) el.value = ""; return; }
   const f = (el.files && el.files[0]) || null;
   if (!f) return;
@@ -2683,13 +2729,10 @@ const PAGES = {
 
 function go(name){
   if (!PAGES[name]) name = "pos";
+  if (S.locked && LOCKED_MANAGER_VIEWS.indexOf(name) >= 0){ managerModeBlocked("الشاشة دي مقفولة في وضع الكاشير — افتح المدير الأول"); return; }
   if (!canOpen(name)){
     if (AUTH.user) toast("الحساب ده مش مسموح له يفتح الشاشة دي", "err");
     name = firstAllowed();
-  }
-  if (S.locked && MANAGER_VIEWS.indexOf(name) >= 0){
-    askPin("الشاشة دي للمدير. اكتب رقم PIN عشان تفتحها", () => { S.locked = false; renderNav(); go(name); });
-    return;
   }
   setCartOpen(false);
   S.view = name;
@@ -2727,6 +2770,11 @@ function renderNav(){
   document.body.classList.toggle("is-locked", !!S.locked);
   const ll = document.getElementById("lockLabel");
   if (ll) ll.textContent = S.locked ? "فتح المدير" : "وضع الكاشير";
+  const lockButton = document.querySelector('[data-action="lockToggle"]');
+  if (lockButton) lockButton.title = S.locked ? "فتح شاشات المدير بتسجيل الدخول" : "تفعيل وضع الكاشير، وسيطلب حساب الكاشير تسجيل الدخول";
+  const userChip = document.getElementById("userChip");
+  if (userChip) userChip.title = S.locked ? "فتح المدير بتسجيل الدخول" : "حسابك";
+  document.querySelectorAll('[data-action="quickBackup"], .tb-act[data-action="licenceOpen"]').forEach(b => { b.hidden = !!S.locked; });
   document.getElementById("footStorage").textContent =
     !_persist ? "التخزين: مش متاح" : (_ls ? "التخزين: localStorage" : "التخزين: IndexedDB");
 }
@@ -2820,7 +2868,7 @@ function cartHTML(){
   }).join("") : `<div class="cart-empty">
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.4A2 2 0 0 0 9.6 17h8.8a2 2 0 0 0 2-1.6L22 7H6"/></svg>
       <div>السلة فاضية — امسح باركود أو اضغط على منتج</div>
-      ${S.needSetup ? `<div class="small" style="color:var(--warn);margin-top:8px">مفيش أصناف على النسخة دي. <button class="link-btn" data-action="setupOpen">استرجع نسخة احتياطية</button></div>` : ""}
+      ${S.needSetup && !S.locked ? `<div class="small" style="color:var(--warn);margin-top:8px">مفيش أصناف على النسخة دي. <button class="link-btn" data-action="setupOpen">استرجع نسخة احتياطية</button></div>` : ""}
     </div>`;
 
   const custOptions = ['<option value="">— اختر العميل —</option>']
@@ -2984,7 +3032,7 @@ function renderPOS(){
         <div class="row" style="margin-top:8px;flex-wrap:nowrap;gap:8px">
           <button class="btn btn-sm" data-action="voiceOpen" title="إضافة بالصوت">إضافة بالصوت</button>
           <button class="btn btn-sm" data-action="orderOpen" title="اكتب الطلب بالعربي">اكتب الطلب</button>
-          <button class="btn btn-sm" data-action="quickBackup" title="نسخة احتياطية بضغطة">حفظ نسخة</button>
+          <button class="btn btn-sm" data-action="quickBackup" ${S.locked ? "hidden" : ""} title="نسخة احتياطية بضغطة">حفظ نسخة</button>
         </div>
         <div class="row" style="margin-bottom:0;flex-wrap:nowrap">
           <div class="search">
@@ -3249,6 +3297,7 @@ ACTIONS.extraRemove = d => { S.extras = (S.extras || []).filter(x => x.id !== d.
 
 /* ================= checkout ================= */
 async function finishSale(shortfall){
+  if (S.locked && !canOpen("pos")){ toast("الحساب ده مش مسموح له يبيع", "err"); return; }
   const t0 = cartTotals();
   const serviceOnly = !S.cart.length && t0.wallet && t0.service > 0;
   if (!S.cart.length && !serviceOnly){ toast("السلة فاضية", "err"); return; }
@@ -3269,6 +3318,8 @@ async function finishSale(shortfall){
   const ts = Date.now();
   const sale = {
     id: "sl_" + no, no, ts,
+    cashierUserId: AUTH.user ? AUTH.user.id : "", cashierName: AUTH.user ? AUTH.user.name : "",
+    shiftId: S.openShift ? S.openShift.id : "",
     items: S.cart.map(l => ({ pid: l.pid, name: l.name, unit: l.unit, price: l.price, cost: l.cost, qty: l.qty, disc: l.disc || 0 })),
     subtotal: t.subtotal, discount: t.discount, total: t.total, costTotal: t.cost,
     kind: serviceOnly ? "service" : "sale",
@@ -4743,9 +4794,41 @@ ACTIONS.viewClose = d => { const r = S.closes.find(x => x.id === d.id); if (r) s
 ACTIONS.printClose = d => { const r = S.closes.find(x => x.id === d.id); if (r) printHTML(closeHTML(r), "page"); };
 
 /* ================= وضع الكاشير (قفل المدير) ================= */
-const MANAGER_VIEWS = ["purchases","stock","people","reports","close","backup"];
+const MANAGER_VIEWS = LOCKED_MANAGER_VIEWS.slice();
 let pinCb = null;
 function pinSet(){ return String(S.settings.managerPin || ""); }
+function openManagerLogin(){
+  if (!S.locked) return;
+  openModal("فتح المدير", `
+    <div class="help" style="margin:0 0 12px">اكتب اسم المستخدم وكلمة السر لحساب المدير. رقم الـ PIN مش بيفتح وضع المدير.</div>
+    <label class="field"><span>اسم المستخدم</span><input class="input" id="managerUser" autocomplete="username" autocapitalize="none"></label>
+    <label class="field"><span>كلمة السر</span><input class="input" id="managerPass" type="password" autocomplete="current-password" data-enter="managerLogin"></label>
+    <div id="managerLoginErr" class="help" style="color:var(--danger);display:none;margin-top:6px"></div>`,
+    `<button class="btn btn-primary" data-action="managerLogin">فتح المدير</button>
+     <button class="btn" data-action="closeModal">إلغاء</button>`);
+  setTimeout(() => { const el = document.getElementById("managerUser"); if (el) el.focus(); }, 120);
+}
+ENTERS.managerLogin = () => ACTIONS.managerLogin();
+ACTIONS.managerLogin = async () => {
+  if (!S.locked){ toast("وضع الكاشير مش شغال", "err"); return; }
+  const username = String((document.getElementById("managerUser") || {}).value || "").trim();
+  const password = String((document.getElementById("managerPass") || {}).value || "");
+  const result = await doLogin(username, password);
+  if (!result.ok || !canManageShopUser(result.user)){
+    const e = document.getElementById("managerLoginErr");
+    if (e){ e.textContent = result.ok ? "الحساب ده مش حساب مدير." : (result.reason || "بيانات الدخول مش مظبوطة"); e.style.display = "block"; }
+    const pw = document.getElementById("managerPass"); if (pw) pw.value = "";
+    return;
+  }
+  S.users = await usersAll();
+  AUTH.user = S.users.find(u => u.id === result.user.id) || result.user;
+  cashierModePersist(false);
+  saveSession(AUTH.user);
+  try { if (window.POSTheme) POSTheme.setUser(AUTH.user.id); } catch (e){}
+  closeModal();
+  enterApp();
+  toast("تم فتح شاشات المدير");
+};
 function askPin(reason, onOk){
   if (!pinSet()){ toast("مفيش رقم PIN متسجل. سجّله من شاشة «نسخة احتياطية» الأول.", "err"); return; }
   pinCb = onOk || null;
@@ -4771,13 +4854,12 @@ ACTIONS.pinCheck = () => {
 };
 ENTERS.pin = () => ACTIONS.pinCheck();
 ACTIONS.lockToggle = () => {
-  if (!pinSet()){ toast("سجّل رقم PIN الأول من شاشة «نسخة احتياطية»", "err"); go("backup"); return; }
-  if (S.locked){
-    askPin("اكتب رقم PIN عشان تفتح شاشات المدير", () => { S.locked = false; renderNav(); toast("تم فتح شاشات المدير"); });
-  } else {
-    S.locked = true; renderNav(); go("pos");
-    toast("وضع الكاشير شغال — شاشات المدير اتقفلت");
-  }
+  if (S.locked){ openManagerLogin(); return; }
+  closeModal();
+  cashierModePersist(true);
+  clearSession();
+  AUTH.user = null;
+  showAuth("cashier");
 };
 function openPinSet(){
   openModal("رقم PIN جديد", `
@@ -4789,15 +4871,16 @@ function openPinSet(){
     `<button class="btn btn-primary" data-action="pinSave">حفظ الـ PIN</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 }
-ACTIONS.pinSetOpen = () => openPinSet();
-ACTIONS.pinChange = () => askPin("اكتب رقم PIN الحالي الأول", () => openPinSet());
-ACTIONS.pinRemove = () => askPin("اكتب رقم PIN عشان تلغي القفل", async () => {
+ACTIONS.pinSetOpen = () => { if (managerModeBlocked("تغيير رقم PIN مقفول في وضع الكاشير")) return; openPinSet(); };
+ACTIONS.pinChange = () => { if (managerModeBlocked("تغيير رقم PIN مقفول في وضع الكاشير")) return; askPin("اكتب رقم PIN الحالي الأول", () => openPinSet()); };
+ACTIONS.pinRemove = () => { if (managerModeBlocked("تغيير رقم PIN مقفول في وضع الكاشير")) return; return askPin("اكتب رقم PIN عشان تلغي القفل", async () => {
   await saveSettings({ managerPin: "" });
   S.locked = false;
   renderNav(); renderBackup();
   toast("اتلغى قفل المدير");
-});
+}); };
 ACTIONS.pinSave = async () => {
+  if (managerModeBlocked("تغيير رقم PIN مقفول في وضع الكاشير")) return;
   const g = id => String((document.getElementById(id) || {}).value || "").trim();
   const a = g("pinNew"), b = g("pinNew2");
   if (!/^\d{4,6}$/.test(a)){ toast("الرقم لازم يكون من ٤ لـ ٦ أرقام", "err"); return; }
@@ -5151,8 +5234,9 @@ function openPurchaseOrder(withVoice, keep){
   openModal(withVoice ? "فاتورة مشتريات بالصوت" : "اكتب فاتورة المشتريات", `
     ${withVoice ? `
       <div class="help" style="margin:0 0 10px">${Speech ? "اتكلم عادي: «خمس كراتين بيبسي، عشرين كيس سكر، نص كيلو جبنة»." : "المتصفح ده مش بيدعم الكلام. استخدم خانة الكتابة تحت."}</div>
-      <button class="btn btn-primary btn-block" data-action="poVoice" style="min-height:46px">${Speech ? "ابدأ الكلام" : "مش متاح في المتصفح ده"}</button>
-      <div id="poLive" class="help" style="margin-top:8px;min-height:20px"></div>
+      <button class="btn btn-primary btn-block" id="poVoiceStartBtn" data-action="poVoice" style="min-height:46px">${Speech ? "ابدأ الكلام" : "مش متاح في المتصفح ده"}</button>
+      <button class="btn btn-danger btn-block" id="poVoiceStopBtn" data-action="voiceStop" style="min-height:46px" hidden>إيقاف الميكروفون</button>
+      <div id="poLive" class="help" role="status" aria-live="polite" style="margin-top:8px;min-height:20px"></div>
       <div class="divider"></div>` : ""}
     <label class="field"><span>الفاتورة</span>
       <textarea class="input" id="poText" rows="3" placeholder="خمس كراتين بيبسي، عشرين كيس سكر، نص كيلو جبنة">${esc(poDraft.text)}</textarea></label>
@@ -6141,8 +6225,9 @@ function openOrderBox(withVoice){
   openModal(withVoice ? "إضافة بالصوت" : "اكتب الطلب", `
     ${withVoice ? `
       <div class="help" style="margin:0 0 10px">${voiceOk ? "اضغط الميكروفون واتكلم عادي: «مية جرام أرز، خمس بيضات»." : "المتصفح ده مش بيدعم التعرف على الكلام. استخدم خانة الكتابة تحت."}</div>
-      <button class="btn btn-primary btn-block" data-action="voiceStart" style="min-height:48px">${voiceOk ? "ابدأ الكلام" : "مش متاح في المتصفح ده"}</button>
-      <div id="voiceLive" class="help" style="margin-top:8px;min-height:20px"></div>
+      <button class="btn btn-primary btn-block" id="voiceStartBtn" data-action="voiceStart" style="min-height:48px">${voiceOk ? "ابدأ الكلام" : "مش متاح في المتصفح ده"}</button>
+      <button class="btn btn-danger btn-block" id="voiceStopBtn" data-action="voiceStop" style="min-height:48px" hidden>إيقاف الميكروفون</button>
+      <div id="voiceLive" class="help" role="status" aria-live="polite" style="margin-top:8px;min-height:20px"></div>
       <div class="divider"></div>` : ""}
     <label class="field"><span>الطلب</span>
       <textarea class="input" id="orderText" rows="3" placeholder="مثال: مية جرام أرز، خمس بيضات، نص كيلو فول">${esc(orderDraft.text)}</textarea></label>
@@ -6152,31 +6237,133 @@ function openOrderBox(withVoice){
 }
 ACTIONS.orderOpen = () => openOrderBox(false);
 ACTIONS.voiceOpen = () => openOrderBox(true);
+let activeSpeech = null;
+function speechJoin(a, b){
+  a = String(a || "").trim(); b = String(b || "").trim();
+  return a && b ? a + " " + b : (a || b);
+}
+function speechTail(parts){
+  return parts.map(x => String(x || "").trim()).filter(Boolean).join(" ").trim();
+}
+function speechHasDone(text){
+  const tail = String(text || "").trim().replace(/[،,.;:!?؟؛]+$/u, "").split(/\s+/u).pop() || "";
+  return tail === "تم";
+}
+function speechWithoutDone(text){
+  return String(text || "").replace(/(^|\s)تم[،,.;:!?؟؛]*\s*$/u, "$1").trim();
+}
+function speechButtons(state, listening){
+  const start = document.getElementById(state.startButtonId);
+  const stop = document.getElementById(state.stopButtonId);
+  if (start){ start.hidden = !!listening; start.textContent = "ابدأ الكلام"; }
+  if (stop) stop.hidden = !listening;
+}
+function speechWrite(state, extra){
+  const ta = document.getElementById(state.textareaId);
+  const live = document.getElementById(state.liveId);
+  const text = speechJoin(state.accumulated, state.currentText);
+  if (ta && ta.value !== text) ta.value = text;
+  if (live) live.textContent = extra || (state.active ? "الميكروفون شغال ولسه بسمعك. قول «تم» أو دوس إيقاف لما تخلص." : "");
+}
+function speechFinish(state, message){
+  if (!state) return;
+  state.active = false;
+  state.stopRequested = true;
+  if (state.restartTimer) clearTimeout(state.restartTimer);
+  state.restartTimer = null;
+  if (state.currentText){ state.accumulated = speechJoin(state.accumulated, state.currentText); state.currentText = ""; }
+  const rec = state.recognition;
+  state.recognition = null;
+  if (activeSpeech === state) activeSpeech = null;
+  speechButtons(state, false);
+  speechWrite(state, message || "خلص التسجيل. تقدر تكمل كتابة أو تقرأ النص.");
+  if (rec){ try { rec.stop(); } catch (e){} }
+}
+function stopSpeech(message){
+  if (!activeSpeech) return;
+  speechFinish(activeSpeech, message || "تم إيقاف التسجيل. الكلام اللي اتقال محفوظ.");
+}
 function startSpeech(taId, liveId, doneHint, writeHint){
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Speech){ toast("المتصفح مش بيدعم التعرف على الكلام", "err"); return; }
-  try {
-    const rec = new Speech(); rec.lang = "ar-EG"; rec.interimResults = true; rec.maxAlternatives = 1;
-    const live = document.getElementById(liveId);
-    let failed = false;
-    rec.onresult = e => {
-      let txt = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-      const ta = document.getElementById(taId);
-      if (ta) ta.value = txt;
-      if (live) live.textContent = "سمعت: " + txt;
-    };
-    rec.onerror = e => {
-      failed = true;
-      if (live) live.textContent = "مش عارف أشغل الميكروفون. اتأكد إن فيه ميكروفون، وإنك وافقت على الإذن، وإن فيه نت — " + (writeHint || "أو اكتب الطلب تحت.");
-      const ta = document.getElementById(taId);
-      if (ta){ try { ta.focus(); } catch (err){} }
-    };
-    rec.onend = () => { if (live && !failed) live.textContent = (live.textContent || "") + " — " + (doneHint || "خلصت، اضغط «اقرأ الطلب»"); };
-    rec.start();
-    if (live) live.textContent = "بسمع...";
-  } catch (err){ toast("مش عارف أشغل الميكروفون: " + err.message, "err"); }
+  if (activeSpeech) stopSpeech("تم إيقاف التسجيل السابق.");
+  const ta = document.getElementById(taId);
+  const live = document.getElementById(liveId);
+  if (!ta || !live){ toast("مش لاقي خانة الصوت في الشاشة دي", "err"); return; }
+  const isPo = taId === "poText";
+  const state = {
+    textareaId: taId, liveId, startButtonId: isPo ? "poVoiceStartBtn" : "voiceStartBtn",
+    stopButtonId: isPo ? "poVoiceStopBtn" : "voiceStopBtn",
+    accumulated: String(ta.value || "").trim(), currentText: "", currentFinal: "",
+    active: true, stopRequested: false, recognition: null, restartTimer: null,
+    restartCount: 0, doneHint, writeHint
+  };
+  activeSpeech = state;
+  speechButtons(state, true);
+  function startInstance(){
+    if (!state.active || activeSpeech !== state) return;
+    const target = document.getElementById(state.textareaId);
+    const status = document.getElementById(state.liveId);
+    if (!target || !status){ speechFinish(state, "الشاشة اتقفلت، فوقف التسجيل."); return; }
+    let rec;
+    try {
+      rec = new Speech();
+      state.recognition = rec;
+      rec.lang = "ar-EG";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      const finals = [], interims = [];
+      rec.onstart = () => {
+        if (state.active && status) status.textContent = "الميكروفون شغال ولسه بسمعك. قول «تم» أو دوس إيقاف لما تخلص.";
+      };
+      rec.onresult = e => {
+        if (!state.active) return;
+        for (let i = e.resultIndex; i < e.results.length; i++){
+          const result = e.results[i];
+          const heard = String(result[0] && result[0].transcript || "").trim();
+          if (result.isFinal){ finals[i] = heard; interims[i] = ""; }
+          else interims[i] = heard;
+        }
+        const finalText = speechTail(finals);
+        const interimText = speechTail(interims);
+        state.currentFinal = finalText;
+        state.currentText = speechJoin(finalText, interimText);
+        state.restartCount = 0;
+        if (speechHasDone(finalText)){
+          state.currentText = speechWithoutDone(state.currentText);
+          speechFinish(state, "وقفت التسجيل لما قلت «تم». الكلام اللي قبله محفوظ.");
+          return;
+        }
+        speechWrite(state, state.currentText
+          ? "الميكروفون شغال ولسه بسمعك: " + speechJoin(state.accumulated, state.currentText)
+          : "الميكروفون شغال ولسه بسمعك. قول «تم» أو دوس إيقاف لما تخلص.");
+      };
+      rec.onerror = e => {
+        const code = String(e && e.error || "");
+        if (code === "no-speech" || code === "aborted") return;
+        speechFinish(state, "المتصفح وقف الميكروفون" + (code ? " (" + code + ")" : "") + ". الكلام اللي اتقال محفوظ. دوس «ابدأ الكلام» للمحاولة تاني.");
+      };
+      rec.onend = () => {
+        if (state.recognition === rec) state.recognition = null;
+        if (!state.active || state.stopRequested || activeSpeech !== state) return;
+        if (state.currentText){ state.accumulated = speechJoin(state.accumulated, state.currentText); state.currentText = ""; state.currentFinal = ""; }
+        const field = document.getElementById(state.textareaId);
+        if (field) field.value = state.accumulated;
+        if (status) status.textContent = "وقفة قصيرة، برجع أشغل الميكروفون والنص محفوظ. لسه بسمعك.";
+        state.restartTimer = setTimeout(startInstance, 350);
+      };
+      rec.start();
+      speechButtons(state, true);
+      if (status) status.textContent = "بشغل الميكروفون…";
+    } catch (err){
+      const detail = String(err && err.message || err || "");
+      speechFinish(state, "المتصفح مش راضي يشغل الميكروفون تاني" + (detail ? ": " + detail : "") + ". الكلام اللي اتقال محفوظ. دوس «ابدأ الكلام» للمحاولة تاني.");
+    }
+  }
+  startInstance();
 }
+ACTIONS.voiceStop = () => stopSpeech();
 ACTIONS.voiceStart = () => startSpeech("orderText", "voiceLive", "خلصت، اضغط «اقرأ الطلب»", "أو اكتب الطلب تحت.");
 ACTIONS.poVoice = () => startSpeech("poText", "poLive", "خلصت، اضغط «اقرأ الفاتورة»", "أو اكتب الفاتورة تحت.");
 ACTIONS.orderParse = () => {
@@ -6608,8 +6795,7 @@ function renderShift(){
         <div class="card card-pad">
           <div class="section-title">فتح شفت جديد</div>
           <p class="help" style="margin-top:0">افتح شفت في أول اليوم أو لما كاشير جديد يستلم. الشفت بيقفل بتسليم مكتوب فيه الدرج والمحافظ والآجل.</p>
-          <label class="field"><span>اسم الكاشير</span>
-            <input class="input" id="sh_name" value="${esc(S.settings.lastCashier || "")}" placeholder="مثال: محمود"></label>
+          <div class="help" style="margin:0 0 12px">الكاشير: <b>${esc(AUTH.user ? AUTH.user.name : "—")}</b></div>
           <label class="field"><span>رصيد افتتاحي في الدرج (${CUR})</span>
             <input class="input mono" id="sh_float" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
           <button class="btn btn-primary btn-block" data-action="shiftOpen">افتح الشفت</button>
@@ -6669,11 +6855,13 @@ function renderShift(){
     </div>`;
 }
 ACTIONS.shiftOpen = async () => {
-  const name = String((document.getElementById("sh_name") || {}).value || "").trim();
+  if (!AUTH.user || !canOpen("shift")){ toast("الحساب ده مش مسموح له يفتح شفت", "err"); return; }
+  if (S.openShift){ toast("فيه شفت مفتوح بالفعل", "err"); return; }
+  const name = String(AUTH.user.name || AUTH.user.username || "").trim();
   const float = numFrom((document.getElementById("sh_float") || {}).value);
-  if (!name){ toast("اكتب اسم الكاشير", "err"); return; }
+  if (!name){ toast("مش لاقي اسم الحساب", "err"); return; }
   const no = Number(S.settings.shiftCounter) || 1;
-  const rec = { id: "sh_" + no, no, cashier: name, float, openedAt: Date.now(), closedAt: null };
+  const rec = { id: "sh_" + no, no, cashier: name, cashierUserId: AUTH.user.id, cashierUsername: AUTH.user.username || "", float, openedAt: Date.now(), closedAt: null };
   await Store.put("shifts", rec);
   await saveSettings({ shiftCounter: no + 1, lastCashier: name });
   S.shifts.unshift(rec); S.openShift = rec;
@@ -6683,6 +6871,8 @@ ACTIONS.shiftOpen = async () => {
 ACTIONS.shiftClose = () => {
   const open = S.openShift;
   if (!open) return;
+  if (!AUTH.user || !canOpen("shift")){ toast("الحساب ده مش مسموح له يقفل الشفت", "err"); return; }
+  if (open.cashierUserId && open.cashierUserId !== AUTH.user.id && !isAdmin(AUTH.user)){ toast("الشفت ده مفتوح باسم كاشير تاني", "err"); return; }
   const f = shiftFigures(open.openedAt, null);
   const expected = round2(Number(open.float || 0) + f.cashSales + f.cashIn - f.cashRefunds + f.walletCash);
   openModal("تسليم الشفت · " + (open.cashier || ""), `
@@ -6692,8 +6882,12 @@ ACTIONS.shiftClose = () => {
     </div>
     <label class="field"><span>النقدية اللي عدّيتها في الدرج (${CUR})</span>
       <input class="input mono" id="sh_counted" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
-    <label class="field"><span>الكاشير اللي بيستلم</span>
-      <input class="input" id="sh_to" placeholder="اسم اللي هيستلم الشفت"></label>
+    <div class="section-title" style="font-size:13.5px">لو فيه كاشير هيستلم دلوقتي</div>
+    <label class="field"><span>اسم المستخدم للكاشير المستلم</span>
+      <input class="input" id="sh_to_user" autocomplete="username" autocapitalize="none" placeholder="اسم المستخدم الخاص به"></label>
+    <label class="field"><span>كلمة سر الكاشير المستلم</span>
+      <input class="input" id="sh_to_pass" type="password" autocomplete="current-password" placeholder="يدخلها الكاشير بنفسه"></label>
+    <div class="help">لو مفيش حد هيستلم دلوقتي، سيب الخانتين فاضيين. البرنامج هيقفل الشفت ويرجع لشاشة الدخول.</div>
     <label class="field"><span>ملاحظة (اختياري)</span>
       <input class="input" id="sh_note" placeholder="مثلاً: فرق فكة"></label>
     <div class="help">بعد ما تقفل، الشفت بيتسجل بإيصال فيه الدرج والمحافظ والآجل، وتقدر تطبعه وتتوقّع عليه.</div>`,
@@ -6703,21 +6897,50 @@ ACTIONS.shiftClose = () => {
 ACTIONS.shiftSave = async () => {
   const open = S.openShift;
   if (!open) return;
+  if (!AUTH.user || !canOpen("shift")){ toast("الحساب ده مش مسموح له يقفل الشفت", "err"); return; }
+  if (open.cashierUserId && open.cashierUserId !== AUTH.user.id && !isAdmin(AUTH.user)){ toast("الشفت ده مفتوح باسم كاشير تاني", "err"); return; }
   const counted = numFrom((document.getElementById("sh_counted") || {}).value);
-  const to = String((document.getElementById("sh_to") || {}).value || "").trim();
+  const username = String((document.getElementById("sh_to_user") || {}).value || "").trim();
+  const password = String((document.getElementById("sh_to_pass") || {}).value || "");
   const note = String((document.getElementById("sh_note") || {}).value || "").trim();
   const f = shiftFigures(open.openedAt, null);
   const expected = round2(Number(open.float || 0) + f.cashSales + f.cashIn - f.cashRefunds + f.walletCash);
+  let nextUser = null;
+  if (username || password){
+    if (!username || !password){ toast("اكتب اسم المستخدم وكلمة السر للكاشير المستلم", "err"); return; }
+    const auth = await doLogin(username, password);
+    if (!auth.ok){ toast(auth.reason || "بيانات الكاشير المستلم مش مظبوطة", "err"); return; }
+    nextUser = auth.user;
+    if (permsOf(nextUser).indexOf("pos") < 0 || permsOf(nextUser).indexOf("shift") < 0){ toast("الكاشير المستلم لازم تكون له صلاحية الكاشير وتسليم الشفت", "err"); return; }
+  }
   const rec = Object.assign({}, open, {
     closedAt: Date.now(), expected, counted, diff: round2(counted - expected),
     cashSales: f.cashSales, cashRefunds: f.cashRefunds, cashIn: f.cashIn, walletCash: f.walletCash,
     creditSales: f.creditSales, count: f.count, wallet: f.wallet,
-    receivedBy: to, note
+    receivedBy: nextUser ? nextUser.name : "", receivedByUserId: nextUser ? nextUser.id : "", note
   });
   await Store.put("shifts", rec);
   S.shifts = S.shifts.map(x => x.id === rec.id ? rec : x);
   S.openShift = null;
+  if (nextUser){
+    S.reloginAfterShiftSlip = false;
+    const nextNo = Number(S.settings.shiftCounter) || 1;
+    const nextShift = { id: "sh_" + nextNo, no: nextNo, cashier: nextUser.name, cashierUserId: nextUser.id, cashierUsername: nextUser.username || "", float: counted, openedAt: Date.now(), closedAt: null, handedOverFrom: rec.id };
+    await Store.put("shifts", nextShift);
+    await saveSettings({ shiftCounter: nextNo + 1, lastCashier: nextUser.name });
+    S.shifts.unshift(nextShift); S.openShift = nextShift;
+    S.users = await usersAll();
+    AUTH.user = S.users.find(u => u.id === nextUser.id) || nextUser;
+    saveSession(AUTH.user);
+    paintUserChip();
+    try { if (window.POSTheme) POSTheme.setUser(AUTH.user.id); } catch (e){}
+    closeModal(); renderNav(); go("pos"); showShiftSlip(rec);
+    toast("الشفت اتسلم لـ" + AUTH.user.name + "، واتفتح شفت جديد برصيد " + money(counted));
+    return;
+  }
   closeModal(); renderShift(); renderNav();
+  /* بدون مستلم: يلزم تسجيل دخول جديد قبل مواصلة العمل على وضع الكاشير. */
+  S.reloginAfterShiftSlip = true;
   showShiftSlip(rec);
 };
 function shiftSlipHTML(x){
@@ -6756,8 +6979,9 @@ function shiftSlipHTML(x){
 function showShiftSlip(x){
   openModal("تسليم شفت رقم " + x.no, shiftSlipHTML(x),
     `<button class="btn btn-primary" data-action="printShift" data-id="${x.id}">طباعة</button>
-     <button class="btn" data-action="closeModal">إغلاق</button>`, true);
+     <button class="btn" data-action="${S.reloginAfterShiftSlip ? "shiftDone" : "closeModal"}">${S.reloginAfterShiftSlip ? "الرجوع لتسجيل الدخول" : "إغلاق"}</button>`, true);
 }
+ACTIONS.shiftDone = () => closeModal();
 ACTIONS.viewShift = d => { const x = S.shifts.find(y => y.id === d.id); if (x) showShiftSlip(x); };
 ACTIONS.printShift = d => { const x = S.shifts.find(y => y.id === d.id); if (x) printHTML(shiftSlipHTML(x), "page"); };
 
@@ -6895,6 +7119,7 @@ function renderBackup(){
 }
 
 CHANGES.payName = (v, d) => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   const m = payMethod(d.m);
   if (!m) return;
   const nm = String(v || "").trim();
@@ -6903,6 +7128,7 @@ CHANGES.payName = (v, d) => {
   saveSettings({ payMethods: S.settings.payMethods });
 };
 CHANGES.feeBand = (v, d) => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   const m = payMethod(d.m);
   if (!m) return;
   const dir = (m.dirs || []).find(x => x.id === d.d);
@@ -6913,6 +7139,7 @@ CHANGES.feeBand = (v, d) => {
   saveSettings({ payMethods: S.settings.payMethods });
 };
 ACTIONS.feeBandAdd = d => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   const m = payMethod(d.m);
   const dir = m && (m.dirs || []).find(x => x.id === d.d);
   if (!dir) return;
@@ -6922,6 +7149,7 @@ ACTIONS.feeBandAdd = d => {
   renderBackup();
 };
 ACTIONS.feeBandDel = d => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   const m = payMethod(d.m);
   const dir = m && (m.dirs || []).find(x => x.id === d.d);
   if (!dir || !dir.bands) return;
@@ -6929,7 +7157,7 @@ ACTIONS.feeBandDel = d => {
   saveSettings({ payMethods: S.settings.payMethods });
   renderBackup();
 };
-ACTIONS.payMethodAdd = () => openModal("طريقة دفع جديدة", `
+ACTIONS.payMethodAdd = () => { if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return; openModal("طريقة دفع جديدة", `
   <label class="field"><span>الاسم</span>
     <input class="input" id="pm_name" placeholder="مثال: أورنج كاش"></label>
   <label class="field"><span>النوع</span>
@@ -6940,8 +7168,9 @@ ACTIONS.payMethodAdd = () => openModal("طريقة دفع جديدة", `
     </select></label>
   <div class="help">المحافظ بتتعامل بعمولة عميل وعمولة مزود، وتقدر تعدّل جدولها بعد كده من نفس الشاشة.</div>`,
   `<button class="btn btn-primary" data-action="payMethodSave">حفظ</button>
-   <button class="btn" data-action="closeModal">إلغاء</button>`);
+   <button class="btn" data-action="closeModal">إلغاء</button>`); };
 ACTIONS.payMethodSave = async () => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   const name = String((document.getElementById("pm_name") || {}).value || "").trim();
   const kind = String((document.getElementById("pm_kind") || {}).value || "wallet");
   if (!name){ toast("اكتب اسم الطريقة", "err"); return; }
@@ -6955,6 +7184,7 @@ ACTIONS.payMethodSave = async () => {
   toast("تمت إضافة " + name);
 };
 ACTIONS.payMethodDel = async d => {
+  if (managerModeBlocked("إعدادات طرق الدفع مقفولة في وضع الكاشير")) return;
   S.settings.payMethods = payMethods().filter(m => m.id !== d.m);
   await saveSettings({ payMethods: S.settings.payMethods });
   if (S.payment === d.m) S.payment = "cash";
@@ -6962,10 +7192,11 @@ ACTIONS.payMethodDel = async d => {
 };
 
 ACTIONS.exportJSON = async () => {
+  if (managerModeBlocked("النسخة الاحتياطية مقفولة في وضع الكاشير")) return;
   await exportBackupFile();
   if (S.view === "backup") renderBackup();
 };
-ACTIONS.quickBackup = async () => { await exportBackupFile(); };
+ACTIONS.quickBackup = async () => { if (managerModeBlocked("النسخة الاحتياطية مقفولة في وضع الكاشير")) return; await exportBackupFile(); };
 
 async function exportBackupFile(){
   if (!canOpen("backup")){ toast("الحساب ده مش مسموح له يطلع نسخة من البيانات", "err"); return; }
@@ -6981,6 +7212,7 @@ async function exportBackupFile(){
 }
 
 CHANGES.importFile = (v, d, el) => {
+  if (managerModeBlocked("استعادة النسخة مقفولة في وضع الكاشير")) return;
   const file = el.files && el.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -7002,6 +7234,7 @@ CHANGES.importFile = (v, d, el) => {
 let pendingImport = null;
 
 ACTIONS.doImport = async () => {
+  if (managerModeBlocked("استعادة النسخة مقفولة في وضع الكاشير")) return;
   const data = pendingImport;
   if (!data) return;
   const keepUsers = await usersAll();
@@ -7026,6 +7259,8 @@ ACTIONS.doImport = async () => {
 };
 
 ACTIONS.saveShop = async () => {
+  if (managerModeBlocked("إعدادات المحل مقفولة في وضع الكاشير")) return;
+  if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); return; }
   const g = id => ((document.getElementById(id) || {}).value || "").trim();
   await saveSettings({
     shopName: g("st_name") || DEFAULT_SETTINGS.shopName,
@@ -7055,6 +7290,7 @@ ACTIONS.checkUpdate = async () => {
 };
 
 ACTIONS.resetDemo = () => {
+  if (managerModeBlocked("إعادة تعيين البيانات مقفولة في وضع الكاشير")) return;
   openModal("إعادة تعيين البيانات", `
     <p style="margin:0 0 10px">هيتم مسح كل البيانات وإرجاع البيانات التجريبية من الأول (٢٧ منتج، موردين، عملاء، فواتير).</p>
     <div class="help" style="color:var(--danger)">مفيش رجوع بعد التأكيد. لو عندك بيانات حقيقية، اعمل نسخة احتياطية الأول.</div>`,
@@ -7062,6 +7298,7 @@ ACTIONS.resetDemo = () => {
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 };
 ACTIONS.doReset = async () => {
+  if (managerModeBlocked("إعادة تعيين البيانات مقفولة في وضع الكاشير")) return;
   const keepUsers = await usersAll();
   await Store.clearAll();
   S.products = []; S.sales = []; S.purchases = []; S.customers = []; S.suppliers = [];
@@ -7091,12 +7328,13 @@ function showSetup(){
     `<button class="btn" data-action="setupDemo">ابدأ ببيانات تجريبية</button>`);
 }
 ACTIONS.setupDemo = async () => {
+  if (managerModeBlocked("إعادة التهيئة مقفولة في وضع الكاشير")) return;
   await seedDemoData();
   closeModal();
   renderNav(); go("pos");
   toast("بدأنا ببيانات تجريبية — امسحها من الإعدادات لما تجهز بياناتك");
 };
-ACTIONS.setupOpen = () => showSetup();
+ACTIONS.setupOpen = () => { if (managerModeBlocked("استعادة النسخة مقفولة في وضع الكاشير")) return; showSetup(); };
 
 /* ================= boot ================= */
 let _persist = true;
@@ -7124,7 +7362,7 @@ function showPersistWarn(){
 }
 
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") closeModal();
+  if (e.key === "Escape"){ if (S.reloginAfterShiftSlip) ACTIONS.shiftDone(); else closeModal(); }
   const tag = (document.activeElement || {}).tagName;
   const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
   if (!typing && S.view === "pos" && /^[0-9]$/.test(e.key)){
@@ -7140,7 +7378,10 @@ async function bootAuth(){
   try { if (!localStorage.getItem("smpos_first_open_v1")) localStorage.setItem("smpos_first_open_v1", String(Date.now())); } catch (e){}
   await deviceInit();
   licenceLoad();
+  try { S.locked = localStorage.getItem(CASHIER_MODE_KEY) === "1"; } catch (e){ S.locked = false; }
+  S.reloginAfterShiftSlip = false;
   if (!isLicensed() && !trialActive()){ showAuth("locked"); return false; }
+  if (S.locked){ clearSession(); showAuth("cashier"); return false; }
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e){ s = null; }
   if (s && s.id){
