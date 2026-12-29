@@ -1614,7 +1614,9 @@ function seedData(){
 
   return {
     products, suppliers, customers, sales, ledger, purchases, movements,
-    settings: Object.assign({}, DEFAULT_SETTINGS, { saleCounter: counter, purchaseCounter: 503 })
+    settings: Object.assign({}, DEFAULT_SETTINGS,
+      { saleCounter: counter, purchaseCounter: 503 },
+      (S.settings && S.settings.shopName) ? { shopName: S.settings.shopName } : {})
   };
 }
 
@@ -2109,26 +2111,40 @@ function firstAllowed(){
 }
 function activeAdmins(){ return S.users.filter(u => isAdmin(u) && u.active !== false); }
 
-/* ---------- إنشاء الحسابات الافتراضية أول مرة ---------- */
-async function ensureDefaultUsers(){
-  let users = await usersAll();
+/* ---------- أول تشغيل: حساب المحل بيعمله صاحب المحل ----------
+   مفيش حساب مدير بكلمة سر ثابتة: النسخة الجديدة بتفتح على شاشة إنشاء حساب،
+   وصاحب المحل هو اللي بيكتب اسم المحل واسم المستخدم وكلمة السر بتاعته.
+   حساب التجربة لوحده هو اللي بيتعمل تلقائيًا، عشان زرار «جرّب» يشتغل. */
+async function ensureTrialUser(){
+  const users = await usersAll();
   if (users.length) return users;
   const now = Date.now();
-  const admin = {
-    id: "u_admin", name: "رضا (مدير المحل)", username: "reda",
-    salt: randomSalt(), role: "admin", perms: ALL_PERMS.slice(), active: true,
-    trialUntil: null, createdAt: now, builtin: true
-  };
-  admin.hash = hashPass("pos2026", admin.salt);
   const trial = {
     id: "u_trial", name: "حساب التجربة", username: TRIAL_USER,
     salt: randomSalt(), role: "cashier", perms: ALL_PERMS.slice(), active: true,
     trialUntil: now + TRIAL_HOURS * 3600000, createdAt: now, builtin: true
   };
   trial.hash = hashPass(TRIAL_PASS, trial.salt);
-  await Store.put("users", admin);
   await Store.put("users", trial);
-  return [admin, trial];
+  return [trial];
+}
+/* الحساب الافتراضي (reda / pos2026) اللي كانت النسخ قبل v21 بتزرعه في كل نسخة.
+   بنعرفه بالبصمة بتاعته عشان نمسحه أول ما صاحب المحل يعمل حسابه. */
+function isFactoryAdmin(u){
+  return !!u && u.id === "u_admin" && String(u.username || "").toLowerCase() === "reda" &&
+    !!u.builtin && u.hash === hashPass("pos2026", u.salt);
+}
+function shopHasData(){
+  return (S.products.length + S.sales.length + S.purchases.length + S.customers.length +
+    S.suppliers.length + (S.movements || []).length) > 0;
+}
+/* محتاجين شاشة إنشاء حساب؟ أول تشغيل على الجهاز، أو جهاز فتح نسخة قديمة ولسه
+   على الحساب الافتراضي من غير أي شغل. جهاز فيه شغل حقيقي مش بنلمسه. */
+function needsFirstRun(){
+  const real = (S.users || []).filter(u => !isTrialUser(u));
+  if (!real.length) return true;
+  if (real.length === 1 && isFactoryAdmin(real[0])) return !shopHasData();
+  return false;
 }
 
 /* ---------- الدخول والخروج ---------- */
@@ -2199,6 +2215,32 @@ function licenceCardHTML(opts){
     ${locked ? "" : `<button class="auth-link" data-action="authBack">رجوع</button>`}
     <div class="auth-note">${locked ? "مفيش كود؟ كلم اللي باعلك البرنامج." : "الكود بيوصلك من اللي باعلك البرنامج، ومش بيحتاج نت."}</div>`;
 }
+function setupHTML(){
+  const legacy = (S.users || []).some(isFactoryAdmin);
+  return `
+    <div class="auth-brand">
+      <div class="mk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-1.5 11a2 2 0 0 1-2 1.8H6.5a2 2 0 0 1-2-1.8L3 9z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg></div>
+      <div class="brand-txt">
+        <h2 class="auth-title">أهلاً بيك</h2>
+        <div class="auth-sub">دي أول مرة البرنامج يشتغل على الجهاز ده. اعمل حساب المحل عشان تبدأ.</div>
+      </div>
+    </div>
+    <div class="auth-err" id="suErr"></div>
+    <label class="f"><span>اسم المحل</span>
+      <input id="su_shop" autocomplete="organization" placeholder="اسم محلك زي ما يطلع على الفاتورة"></label>
+    <label class="f"><span>اسمك (صاحب المحل)</span>
+      <input id="su_name" autocomplete="name" placeholder="مثال: رضا"></label>
+    <label class="f"><span>اسم المستخدم</span>
+      <input id="su_user" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" dir="ltr" placeholder="مثال: reda"></label>
+    <label class="f"><span>كلمة السر</span>
+      <input id="su_pass" type="password" autocomplete="new-password" placeholder="٤ حروف أو أرقام على الأقل"></label>
+    <label class="f"><span>تأكيد كلمة السر</span>
+      <input id="su_pass2" type="password" autocomplete="new-password" data-enter="setupGo"></label>
+    <button class="auth-btn" data-action="setupGo">إنشاء حساب المحل</button>
+    ${(!isLicensed() && trialActive()) ? `<button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل الأول</button>` : ""}
+    ${legacy ? `<button class="auth-link" data-action="authBack">عندي حساب بالفعل على الجهاز ده</button>` : ""}
+    <div class="auth-note">الحساب ده هو مدير المحل: بيشوف كل الشاشات ويضيف الكاشيرين. اسم المستخدم وكلمة السر بيتخزنوا على الجهاز بس.</div>`;
+}
 function showAuth(mode){
   AUTH.user = null;
   document.body.classList.add("auth-pending");
@@ -2207,11 +2249,12 @@ function showAuth(mode){
   if (bar) bar.hidden = true;
   const card = document.getElementById("authCard");
   if (!card) return;
-  if (mode === "locked") card.innerHTML = licenceCardHTML({ locked: true });
+  if (mode === "setup") card.innerHTML = setupHTML();
+  else if (mode === "locked") card.innerHTML = licenceCardHTML({ locked: true });
   else if (mode === "activate") card.innerHTML = licenceCardHTML({});
   else card.innerHTML = loginHTML();
   const codeMode = (mode === "locked" || mode === "activate");
-  const first = document.getElementById(codeMode ? "licCode" : "authUser");
+  const first = document.getElementById(codeMode ? "licCode" : (mode === "setup" ? "su_shop" : "authUser"));
   if (first) setTimeout(() => { try { first.focus(); } catch (e){} }, 150);
   AUTH_FLASH = "";
 }
@@ -2337,6 +2380,7 @@ function enterApp(){
   tickClock();
   go(firstAllowed());
   if (S.needSetup) showSetup();
+  if (isFactoryAdmin(AUTH.user)) setTimeout(() => toast("كلمة السر دي افتراضية ومعروفة لأي حد اشترى البرنامج — غيّرها من «المستخدمون والصلاحيات»"), 1500);
 }
 
 function paintUserChip(){
@@ -7612,6 +7656,52 @@ ACTIONS.setupDemo = async () => {
 };
 ACTIONS.setupOpen = () => { if (managerModeBlocked("استعادة النسخة مقفولة في وضع الكاشير")) return; showSetup(); };
 
+/* ---------- إنشاء حساب المحل أول مرة ---------- */
+ACTIONS.setupGo = async () => {
+  const g = id => String(((document.getElementById(id) || {}).value) || "").trim();
+  const shop = g("su_shop"), nm = g("su_name"), username = g("su_user");
+  const p1 = String((document.getElementById("su_pass") || {}).value || "");
+  const p2 = String((document.getElementById("su_pass2") || {}).value || "");
+  const err = document.getElementById("suErr");
+  const fail = m => { if (err){ err.textContent = m; err.style.display = "block"; } };
+  if (err) err.style.display = "none";
+  if (!shop) return fail("اكتب اسم المحل");
+  if (username.length < 3) return fail("اسم المستخدم ٣ حروف على الأقل");
+  if (/\s/.test(username)) return fail("اسم المستخدم من غير مسافات");
+  if (p1.length < 4) return fail("كلمة السر ٤ حروف أو أرقام على الأقل");
+  if (p1 !== p2) return fail("كلمة السر وتأكيدها مش زي بعض");
+  const btn = document.querySelector("#authCard .auth-btn");
+  if (btn){ btn.disabled = true; btn.textContent = "لحظة…"; }
+  const users = await usersAll();
+  if (userByName(users, username)){
+    if (btn){ btn.disabled = false; btn.textContent = "إنشاء حساب المحل"; }
+    return fail("اسم المستخدم ده موجود بالفعل — اختار واحد تاني");
+  }
+  const now = Date.now();
+  const admin = {
+    id: "u_" + uid(), name: nm || "مدير المحل", username: username,
+    salt: randomSalt(), role: "admin", perms: ALL_PERMS.slice(), active: true,
+    trialUntil: null, createdAt: now
+  };
+  admin.hash = hashPass(p1, admin.salt);
+  await Store.put("users", admin);
+  /* الحساب الافتراضي المشترك بيتشال، وكذلك حساب التجربة لو الجهاز مفعّل */
+  for (const u of users){
+    if (isFactoryAdmin(u) || (isLicensed() && isTrialUser(u))){
+      try { await Store.del("users", u.id); } catch (e){}
+    }
+  }
+  S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings, { shopName: shop });
+  try { await Store.put("settings", S.settings); } catch (e){}
+  S.users = await usersAll();
+  AUTH.user = admin;
+  saveSession(admin);
+  if (!isLicensed() && !trialActive()){ showAuth("locked"); return; }
+  try { if (window.POSTheme) POSTheme.setUser(admin.id); } catch (e){}
+  enterApp();
+  toast("تم إنشاء حساب المحل — أهلاً بيك");
+};
+
 /* ================= boot ================= */
 let _persist = true;
 
@@ -7649,7 +7739,7 @@ document.addEventListener("keydown", e => {
 });
 
 async function bootAuth(){
-  await ensureDefaultUsers();
+  await ensureTrialUser();
   S.users = await usersAll();
   try { await migratePeoplePerms(S.users); } catch (e){}
   try { if (!localStorage.getItem("smpos_first_open_v1")) localStorage.setItem("smpos_first_open_v1", String(Date.now())); } catch (e){}
@@ -7657,6 +7747,7 @@ async function bootAuth(){
   licenceLoad();
   try { S.locked = localStorage.getItem(CASHIER_MODE_KEY) === "1"; } catch (e){ S.locked = false; }
   S.reloginAfterShiftSlip = false;
+  if (needsFirstRun()){ clearSession(); showAuth("setup"); return false; }
   if (!isLicensed() && !trialActive()){ showAuth("locked"); return false; }
   if (S.locked){ clearSession(); showAuth("cashier"); return false; }
   let s = null;
