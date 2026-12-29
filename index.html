@@ -121,6 +121,7 @@
   --shadow-toast:0 8px 24px rgba(0,0,0,.50);
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;padding:0}
 body{
   font-family:"Segoe UI","Noto Sans Arabic",Tahoma,Arial,sans-serif;
@@ -504,7 +505,7 @@ body.is-locked .mgr-only{display:none!important}
 
   /* bottom navigation */
   .mnav{
-    display:grid;grid-template-columns:repeat(8,1fr);
+    display:grid;grid-template-columns:repeat(9,1fr);
     position:fixed;bottom:0;left:0;right:0;z-index:80;
     background:var(--card);border-top:1px solid var(--line);
     padding:5px 3px calc(5px + env(safe-area-inset-bottom));
@@ -1132,6 +1133,10 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
   <button class="nav-item mnav-item" data-view="reports">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
     <span>تقارير</span>
+  </button>
+  <button class="nav-item mnav-item" data-view="shift">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3.2"/><path d="M17 11l2 2 4-4"/></svg>
+    <span>شفت</span>
   </button>
   <button class="nav-item mnav-item" data-view="backup">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
@@ -2046,9 +2051,9 @@ function loginHTML(){
     <button class="auth-btn" data-action="authGo">دخول</button>
     ${(!cashierLogin && !lic && trialActive()) ? `<button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل مجانًا</button>` : ""}
     ${cashierLogin || lic ? "" : `<button class="auth-link" data-action="licenceOpen">عندك كود تفعيل؟</button>`}
-    <div class="auth-note">${lic
+    <div class="auth-note">${cashierLogin ? "كل كاشير يدخل باسمه وكلمة السر الخاصة بيه." : (lic
       ? ("نسخة كاملة مفعّلة على الجهاز ده" + (LICENCE.data && LICENCE.data.name ? " — مرخّصة لـ " + esc(LICENCE.data.name) : "") + ".")
-      : "التجربة بتفتح كل شاشات البرنامج ٢٤ ساعة من أول فتح على الجهاز ده، وبعدها البرنامج بيقف ويطلب كود التفعيل."}</div>`;
+      : "التجربة بتفتح كل شاشات البرنامج ٢٤ ساعة من أول فتح على الجهاز ده، وبعدها البرنامج بيقف ويطلب كود التفعيل.")}</div>`;
 }
 function licenceCardHTML(opts){
   opts = opts || {};
