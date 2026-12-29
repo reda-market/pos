@@ -290,6 +290,25 @@ table.tbl .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .prod-card.pc-inactive .pc-price{color:var(--muted-faint);font-weight:600}
 .prod-card.pc-inactive:hover{border-color:var(--line-2);box-shadow:none}
 .prod-card.pc-inactive:active{transform:none}
+/* كارت الصنف اللي بيتكتب فيه الكمية (وزن أو عدد قطع) */
+.prod-card.pc-qty{cursor:pointer}
+.prod-card.pc-qty .pc-meta{margin-top:0}
+.pc-qrow{display:flex;gap:6px;align-items:stretch;margin-top:2px}
+.pc-qinput{
+  flex:1 1 auto;min-width:0;height:40px;border:1.5px solid var(--line-strong);border-radius:9px;
+  background:var(--card);color:var(--text);font-family:inherit;font-size:15px;font-weight:700;
+  text-align:center;padding:0 4px;font-variant-numeric:tabular-nums;
+}
+.pc-qinput:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
+.pc-qinput:disabled{background:var(--surface-3);color:var(--muted-faint);border-color:var(--line-2)}
+.pc-qadd{
+  flex:0 0 auto;width:46px;height:40px;border:0;border-radius:9px;background:var(--accent);
+  color:var(--accent-ink);font-size:21px;font-weight:800;line-height:1;display:flex;align-items:center;
+  justify-content:center;font-family:inherit;cursor:pointer;
+}
+.pc-qadd:active{transform:translateY(1px)}
+.pc-qadd:disabled{background:var(--surface-3);color:var(--muted-faint)}
+.pc-avail{font-size:11px;color:var(--muted);margin-top:auto;line-height:1.3}
 .cart{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);position:sticky;top:78px;display:flex;flex-direction:column;max-height:calc(100vh - 100px)}
 .cart-head{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;flex:0 0 auto}
 .cart-items{flex:1 1 auto;overflow:auto;padding:6px 10px;min-height:96px}
@@ -568,6 +587,8 @@ body.is-locked .mgr-only{display:none!important}
   .prod-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
   .prod-card{min-height:92px;padding:11px 10px}
   .pc-name{font-size:13.5px}
+  .pc-qinput,.pc-qadd{height:44px}
+  .pc-qadd{width:48px;font-size:23px}
 
   /* tables scroll inside their card, never the page */
   .scroll-x{overflow-x:auto;-webkit-overflow-scrolling:touch}
@@ -1387,6 +1408,15 @@ const nf3 = new Intl.NumberFormat("ar-EG-u-nu-latn", { minimumFractionDigits: 0,
 const qtyFmt = q => nf3.format(Math.round((Number(q) || 0) * 1000) / 1000);
 const round3 = n => Math.round((Number(n) || 0) * 1000) / 1000;
 const isWeighed = p => !!p && p.weighed === true;
+/* يُباع بالقطعة من عبوة: العبوة (طبق/كرتونة) ليها سعر وعدد قطع، والبيع بالقطعة */
+const isPackSold = p => !!p && p.packSell === true && Number(p.packSize) > 0;
+const packPriceOf = p => {
+  if (!p) return 0;
+  if (Number(p.packPrice) > 0) return round2(p.packPrice);
+  return round2(Number(p.price) * (Number(p.packSize) || 0));
+};
+/* الأصناف اللي الكاشير بيكتب لها كمية على الكارت نفسه */
+const needsQtyEntry = p => isWeighed(p) || isPackSold(p);
 const gramsOf = kg => round3((Number(kg) || 0) * 1000);
 function stockLabel(p){
   const base = qtyFmt(p.stock) + " " + esc(p.unit || "");
@@ -3127,18 +3157,42 @@ function cartTotals(){
   return { subtotal, lineDisc, extra, extrasTotal, discount: round2(lineDisc + extra), total, cost, wallet, service, fee, pfee, collected };
 }
 
+/* بيضيف كمية بوحدة البيع (كيلو للأصناف بالوزن، قطعة لغيرها) وبيرجّع اللي اتضاف */
+function cartAddUnits(pid, qtyUnits){
+  const p = productById(pid);
+  if (!p) return null;
+  if (expiredBlocked(p)) return null;
+  const line = S.cart.find(l => l.pid === pid);
+  const rem = round3(Number(p.stock) - (line ? Number(line.qty) : 0));
+  let q = isWeighed(p) ? round3(qtyUnits) : round2(qtyUnits);
+  if (!(q > 0)) return null;
+  let clamped = false;
+  if (q > rem){ q = rem; clamped = true; }
+  if (!(q > 0)) return { added: 0, clamped: true };
+  if (line) line.qty = round3(line.qty + q);
+  else S.cart.push({ pid, name: p.name, unit: p.unit, price: p.price, cost: p.cost, qty: q, disc: 0 });
+  renderCart();
+  return { added: q, clamped };
+}
 function addToCart(pid, qty){
   const p = productById(pid);
   if (!p) return;
-  if (expiredBlocked(p)) return;
-  const inCart = S.cart.find(l => l.pid === pid);
-  const rem = round2(Number(p.stock) - (inCart ? Number(inCart.qty) : 0));
-  if (rem <= 0) return;
-  const q = Number(qty) || 1;
-  const line = S.cart.find(l => l.pid === pid);
-  if (line) line.qty = round2(line.qty + q);
-  else S.cart.push({ pid, name: p.name, unit: p.unit, price: p.price, cost: p.cost, qty: q, disc: 0 });
-  renderCart();
+  cartAddUnits(pid, Number(qty) || 1);
+}
+function focusCardQty(pid){
+  const el = document.getElementById("pq_" + pid);
+  if (el && !el.disabled){ try { el.focus(); } catch (e){} }
+}
+/* الكاشير بيكتب الكمية على الكارت: جرام للأصناف بالوزن، عدد قطع للباقي */
+function addFromCard(pid, raw){
+  const p = productById(pid);
+  if (!p) return;
+  const v = numFrom(raw);
+  if (!(v > 0)){ toast(isWeighed(p) ? "اكتب الوزن بالجرام" : "اكتب عدد القطع", "err"); focusCardQty(pid); return; }
+  const res = cartAddUnits(pid, isWeighed(p) ? v / 1000 : v);
+  if (!res || !res.added){ toast("مفيش مخزون متاح من " + p.name, "err"); return; }
+  if (res.clamped) toast("الكمية اتحددت بالمخزون المتاح", "err");
+  focusCardQty(pid);
 }
 
 function addByBarcode(code){
@@ -3149,7 +3203,9 @@ function addByBarcode(code){
   if (!p){ toast("لا يوجد منتج بهذا الباركود: " + c, "err"); return; }
   if (expiredBlocked(p)) return;
   const inCart = S.cart.find(l => l.pid === p.id);
-  if (round2(Number(p.stock) - (inCart ? Number(inCart.qty) : 0)) <= 0) return;
+  if (round3(Number(p.stock) - (inCart ? Number(inCart.qty) : 0)) <= 0){ toast("مفيش مخزون من " + p.name, "err"); return; }
+  /* بالوزن أو بالقطعة من عبوة: الكاشير يكتب الكمية على طول */
+  if (needsQtyEntry(p)){ openQty(p); return; }
   addToCart(p.id, 1);
   toast(p.name + " أُضيف للسلة");
 }
@@ -3185,7 +3241,7 @@ function cartHTML(){
           <button class="icon-btn" data-action="lineRemove" data-pid="${l.pid}" aria-label="حذف" style="width:32px;height:32px;min-height:32px">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
           </button>
-          <span class="cl-sub">${isWeighed(p) ? `${qtyFmt(gramsOf(l.qty))} جم × ${moneyBare(l.price)} للكيلو` : `${qtyFmt(l.qty)} ${esc(l.unit || "")} × ${moneyBare(l.price)}`}</span>
+          <span class="cl-sub">${isWeighed(p) ? `${moneyBare(l.price)} للكيلو` : (isPackSold(p) ? `${moneyBare(l.price)} للقطعة` : `${qtyFmt(l.qty)} ${esc(l.unit || "")} × ${moneyBare(l.price)}`)}</span>
         </div>
         ${over ? `<div class="cl-note">المخزون <span dir="ltr">${qtyFmt(p.stock)}</span></div>` : ""}
       </div>`;
@@ -3390,13 +3446,36 @@ function renderProdGrid(){
   }
   grid.innerHTML = list.map(p => {
     const line = S.cart.find(l => l.pid === p.id);
-    const rem = round2(Number(p.stock) - (line ? Number(line.qty) : 0));
+    const rem = round3(Number(p.stock) - (line ? Number(line.qty) : 0));
     const est = expState(p);
     const expOff = expiredBlocked(p);
     const off = rem <= 0 || expOff;
+    const badges = `${est === "expired" ? ` <span class="badge badge-danger">منتهي</span>` : est === "soon" ? ` <span class="badge badge-warn">صلاحية</span>` : ""}`;
+    /* الأصناف اللي بتتباع بالوزن أو بالقطعة من عبوة: خانة الكمية على الكارت نفسه */
+    if (needsQtyEntry(p)){
+      const weighed = isWeighed(p);
+      const avail = expOff ? "منتهي" : off ? "خلص" : `متاح ${qtyFmt(Math.max(0, rem))} ${weighed ? "كجم" : "قطعة"}`;
+      const packLine = isPackSold(p) ? `${esc(p.buyUnit || "عبوة")} ${qtyFmt(p.packSize)} = ${moneyBare(packPriceOf(p))}` : "";
+      return `
+      <div class="prod-card pc-qty ${off ? "pc-inactive" : ""}" data-action="cardFocus" data-pid="${p.id}">
+        <div class="pc-name">${esc(p.name)}${badges}</div>
+        <div class="pc-meta">${esc(p.category)} · ${weighed ? "كيلو" : "قطعة"}</div>
+        <div class="row-between" style="gap:6px;margin-top:2px">
+          <span class="pc-price">${moneyBare(p.price)}</span>
+          <span class="tiny muted" style="text-align:left">${weighed ? "للكيلو" : "للقطعة"}</span>
+        </div>
+        <div class="pc-qrow">
+          <input class="pc-qinput mono" id="pq_${p.id}" inputmode="decimal" autocomplete="off" enterkeyhint="done"
+                 placeholder="${weighed ? "جم" : "عدد"}" ${off ? "disabled" : ""}
+                 data-enter="cardQty" data-pid="${p.id}" aria-label="${weighed ? "الوزن بالجرام" : "عدد القطع"}">
+          <button class="pc-qadd" data-action="cardQtyAdd" data-pid="${p.id}" ${off ? "disabled" : ""} aria-label="إضافة">+</button>
+        </div>
+        <div class="pc-avail">${avail}${packLine && !off ? " · " + packLine : ""}</div>
+      </div>`;
+    }
     return `
       <button class="prod-card ${off ? "pc-inactive" : ""}" data-action="addProd" data-pid="${p.id}"${off ? ' disabled aria-disabled="true"' : ""}>
-        <div class="pc-name">${esc(p.name)}${est === "expired" ? ` <span class="badge badge-danger">منتهي</span>` : est === "soon" ? ` <span class="badge badge-warn">صلاحية</span>` : ""}</div>
+        <div class="pc-name">${esc(p.name)}${badges}</div>
         <div class="pc-meta">${esc(p.category)} · ${esc(p.unit)}</div>
         <div class="row-between" style="gap:6px;margin-top:2px">
           <span class="pc-price">${moneyBare(p.price)}</span>
@@ -3419,42 +3498,48 @@ CHANGES.posCat = v => { S.catFilter = v; renderProdGrid(); };
 ACTIONS.addProd = d => {
   const p = productById(d.pid);
   if (!p) return;
-  if (isWeighed(p)) return openWeigh(p);
+  if (needsQtyEntry(p)) return openQty(p);
   addToCart(d.pid, 1);
 };
+ACTIONS.cardFocus = (d, el) => { const i = el.querySelector(".pc-qinput"); if (i && !i.disabled) i.focus(); };
+ACTIONS.cardQtyAdd = d => addFromCard(d.pid, (document.getElementById("pq_" + d.pid) || {}).value);
+ENTERS.cardQty = (v, d) => addFromCard(d.pid, v);
 let weighPid = null;
-function openWeigh(p){
+function openQty(p){
   weighPid = p.id;
   const line = S.cart.find(l => l.pid === p.id);
-  const rem = round2(Number(p.stock) - (line ? Number(line.qty) : 0));
-  const quick = [100, 250, 500, 750, 1000];
-  openModal("وزن · " + p.name, `
-    <div class="row-between" style="margin-bottom:12px">
-      <div><div class="small muted">سعر الكيلو</div><div class="bold" style="font-size:19px">${money(p.price)}</div></div>
-      <div style="text-align:left"><div class="small muted">المتاح</div><div class="bold" style="font-size:19px">${qtyFmt(Math.max(0, rem))} كجم</div></div>
-    </div>
+  const rem = round3(Number(p.stock) - (line ? Number(line.qty) : 0));
+  const weighed = isWeighed(p);
+  const quick = weighed ? [100, 250, 500, 750, 1000] : [1, 2, 3, 5, 6, 10];
+  const head = weighed
+    ? `<div><div class="small muted">سعر الكيلو</div><div class="bold" style="font-size:19px">${money(p.price)}</div></div>
+       <div style="text-align:left"><div class="small muted">المتاح</div><div class="bold" style="font-size:19px">${qtyFmt(Math.max(0, rem))} كجم</div></div>`
+    : `<div><div class="small muted">سعر القطعة</div><div class="bold" style="font-size:19px">${money(p.price)}</div>
+         ${isPackSold(p) ? `<div class="tiny muted">${esc(p.buyUnit || "عبوة")} ${qtyFmt(p.packSize)} = ${money(packPriceOf(p))}</div>` : ""}</div>
+       <div style="text-align:left"><div class="small muted">المتاح</div><div class="bold" style="font-size:19px">${qtyFmt(Math.max(0, rem))} قطعة</div></div>`;
+  openModal((weighed ? "وزن · " : "عدد · ") + p.name, `
+    <div class="row-between" style="margin-bottom:12px">${head}</div>
     <div class="weigh-grid">
-      ${quick.map(g => `<button class="btn weigh-btn" data-action="weighAdd" data-g="${g}">${qtyFmt(g)} جم</button>`).join("")}
+      ${quick.map(g => `<button class="btn weigh-btn" data-action="weighAdd" data-g="${g}">${weighed ? qtyFmt(g) + " جم" : qtyFmt(g) + " قطعة"}</button>`).join("")}
     </div>
     <div class="row" style="gap:8px;margin-top:12px;flex-wrap:nowrap">
-      <input class="input mono" id="weighQty" placeholder="وزن بالجرام" inputmode="decimal" style="flex:1" data-enter="weighFree">
+      <input class="input mono" id="weighQty" placeholder="${weighed ? "وزن بالجرام" : "عدد القطع"}" inputmode="decimal" style="flex:1" data-enter="weighFree">
       <button class="btn btn-primary" data-action="weighAdd" data-g="free">إضافة</button>
     </div>
-    <div class="help">اكتب الوزن بالجرام · مثال: ١٠٠ أو ٢٥٠ · السعر محسوب للكيلو</div>`,
+    <div class="help">${weighed ? "اكتب الوزن بالجرام · مثال: ١٠٠ أو ٢٥٠ · السعر محسوب للكيلو" : "اكتب عدد القطع · السعر محسوب للقطعة"}</div>`,
     `<button class="btn" data-action="closeModal">إغلاق</button>`);
   setTimeout(() => { const el = document.getElementById("weighQty"); if (el) el.focus(); }, 120);
 }
+function openWeigh(p){ openQty(p); }
 ACTIONS.weighAdd = d => {
   const p = productById(weighPid);
   if (!p) return;
-  const grams = d.g === "free" ? numFrom((document.getElementById("weighQty") || {}).value) : Number(d.g);
-  if (!(grams > 0)){ toast("اكتب الوزن بالجرام", "err"); return; }
-  const line = S.cart.find(l => l.pid === p.id);
-  const remKg = round3(Number(p.stock) - (line ? Number(line.qty) : 0));
-  let q = round3(grams / 1000);
-  if (q > remKg) q = remKg;
-  if (!(q > 0)){ closeModal(); return; }
-  addToCart(p.id, q);
+  const raw = d.g === "free" ? (document.getElementById("weighQty") || {}).value : d.g;
+  const v = numFrom(raw);
+  if (!(v > 0)){ toast(isWeighed(p) ? "اكتب الوزن بالجرام" : "اكتب عدد القطع", "err"); return; }
+  const res = cartAddUnits(p.id, isWeighed(p) ? v / 1000 : v);
+  if (!res || !res.added){ toast("مفيش مخزون متاح", "err"); closeModal(); return; }
+  if (res.clamped) toast("الكمية اتحددت بالمخزون المتاح", "err");
   closeModal();
 };
 ENTERS.weighFree = () => ACTIONS.weighAdd({ g: "free" });
@@ -3964,6 +4049,7 @@ function renderProdTable(){
         <span class="${isLow(p) ? "tag-credit bold" : "muted"}">متاح <span dir="ltr">${qtyFmt(p.stock)}</span></span>
         <span class="muted">الحد ${qtyFmt(p.minStock)}</span>
         <span class="muted">الشراء ${moneyBare(p.cost)}</span>
+        ${isPackSold(p) ? `<span class="muted">${esc(p.buyUnit || "عبوة")} ${qtyFmt(p.packSize)} = ${moneyBare(packPriceOf(p))}</span>` : ""}
         ${isLow(p) ? `<span class="badge badge-danger">تحت الحد</span>` : ""}
         ${expBadge(p)}
         <span class="prow-actions">
@@ -3994,7 +4080,7 @@ function renderProdTable(){
               <div class="tiny muted mono">${esc(p.barcode || "بدون باركود")}${p.expiry ? ` · <span dir="ltr">${fmtDateShort(new Date(p.expiry + "T00:00:00").getTime())}</span>` : ""}</div>
             </td>
             <td><span class="chip">${esc(p.category)}</span></td>
-            <td class="small">${esc(p.unit)}</td>
+            <td class="small">${esc(p.unit)}${isPackSold(p) ? `<div class="tiny muted">${esc(p.buyUnit || "عبوة")} ${qtyFmt(p.packSize)}</div>` : ""}</td>
             <td class="num">${moneyBare(p.cost)}</td>
             <td class="num bold">${moneyBare(p.price)}</td>
             <td class="num">
@@ -4042,7 +4128,7 @@ function productForm(p){
         <select class="input" id="pf_unit">${UNITS.map(u => `<option ${p && p.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></label>
       <label class="field"><span>سعر الشراء (${CUR})</span>
         <input class="input mono" id="pf_cost" value="${p ? moneyBare(p.cost) : ""}" inputmode="decimal" placeholder="0.00"></label>
-      <label class="field"><span>سعر البيع (${CUR})</span>
+      <label class="field" id="pf_priceWrap"><span>سعر البيع (${CUR})</span>
         <input class="input mono" id="pf_price" value="${p ? moneyBare(p.price) : ""}" inputmode="decimal" placeholder="0.00"></label>
       <label class="field"><span>المخزون الحالي</span>
         <input class="input mono" id="pf_stock" value="${p ? qtyFmt(p.stock) : "0"}" inputmode="decimal"></label>
@@ -4051,22 +4137,72 @@ function productForm(p){
       <label class="field"><span>تاريخ الصلاحية (اختياري)</span>
         <input class="input mono" id="pf_expiry" type="date" value="${p && p.expiry ? p.expiry : ""}"></label>
       <label class="row" style="gap:8px;align-items:center;grid-column:1/-1">
-        <input type="checkbox" id="pf_weighed" ${p && p.weighed ? "checked" : ""} style="width:18px;height:18px">
+        <input type="checkbox" id="pf_weighed" data-change="pfWeighed" ${p && p.weighed ? "checked" : ""} style="width:18px;height:18px">
         <span class="small">يُباع بالوزن (بالجرام) — السعر والكمية للكيلو، والكاشير بياخد الوزن بالجرام</span>
       </label>
+      <label class="row" style="gap:8px;align-items:center;grid-column:1/-1">
+        <input type="checkbox" id="pf_packsell" data-change="pfPackSell" ${p && p.packSell ? "checked" : ""} style="width:18px;height:18px">
+        <span class="small">يُباع بالقطعة من عبوة (طبق بيض / كرتونة) — تحدد سعر العبوة وعدد القطع اللي جواها، والكاشير يكتب عدد القطع</span>
+      </label>
+      <div id="pf_packBox" style="grid-column:1/-1;display:${p && p.packSell ? "grid" : "none"};grid-template-columns:1fr 1fr;gap:10px">
+        <label class="field"><span>سعر العبوة (${CUR})</span>
+          <input class="input mono" id="pf_packprice" value="${p && p.packSell ? moneyBare(packPriceOf(p)) : ""}" inputmode="decimal" placeholder="150" data-input="pfPackCalc"></label>
+        <label class="field"><span>عدد القطع في العبوة</span>
+          <input class="input mono" id="pf_packpieces" value="${p && p.packSell && Number(p.packSize) > 0 ? qtyFmt(p.packSize) : ""}" inputmode="decimal" placeholder="30" data-input="pfPackCalc"></label>
+        <div class="help" id="pf_pieceHint" style="grid-column:1/-1;margin:0"></div>
+      </div>
       <label class="field"><span>وحدة الشراء (اختياري)</span>
         <input class="input" id="pf_buyunit" list="buyUnitsList" value="${p ? esc(p.buyUnit || "") : ""}" placeholder="كرتونة">
         <datalist id="buyUnitsList">${["كرتونة","شوال","دستة","علبة","كرتونة كبيرة"].map(u => `<option value="${u}">`).join("")}</datalist></label>
-      <label class="field"><span>عدد وحدات البيع في وحدة الشراء</span>
+      <label class="field" id="pf_packWrap"><span>عدد وحدات البيع في وحدة الشراء</span>
         <input class="input mono" id="pf_pack" value="${p && p.packSize ? qtyFmt(p.packSize) : ""}" inputmode="decimal" placeholder="30"></label>
     </div>
-    <div class="help">الحد الأدنى هو الرقم اللي تحتّه يظهر تنبيه "تحت الحد" في المخزون. تاريخ الصلاحية بيطلع عليه تنبيه قبل ما يخلص، والمنتهي بيتقفل في الكاشير (تقدر تلغي ده من الإعدادات). لو بتشتري بالكرتونة وتبيع بالقطعة، اكتب وحدة الشراء والعدد اللي فيها — المخزون بيفضل محسوب بوحدة البيع.</div>`;
+    <div class="help">لو الصنف بيتباع بالقطعة من عبوة (طبق ٣٠ بيضة مثلاً) علّم على الخانة بتاعتها: اكتب سعر الطبق وعدد البيض، والتطبيق يحسب سعر القطعة لوحده ويخلي الكاشير يكتب عدد القطع على طول.
+    الحد الأدنى هو الرقم اللي تحتّه يظهر تنبيه "تحت الحد" في المخزون. تاريخ الصلاحية بيطلع عليه تنبيه قبل ما يخلص، والمنتهي بيتقفل في الكاشير (تقدر تلغي ده من الإعدادات). لو بتشتري بالكرتونة وتبيع بالقطعة، اكتب وحدة الشراء والعدد اللي فيها — المخزون بيفضل محسوب بوحدة البيع.</div>`;
 }
 
+function packCalcHint(){
+  const hint = document.getElementById("pf_pieceHint");
+  if (!hint) return;
+  const pp = numFrom((document.getElementById("pf_packprice") || {}).value);
+  const pn = numFrom((document.getElementById("pf_packpieces") || {}).value);
+  if (pp > 0 && pn > 0){
+    hint.innerHTML = `سعر القطعة = <b>${money(round2(pp / pn))}</b> · العبوة ${qtyFmt(pn)} قطعة بـ ${money(pp)}`;
+  } else {
+    hint.textContent = "اكتب سعر العبوة وعدد القطع، وسعر القطعة يتحسب لوحده.";
+  }
+}
+function packSellUI(){
+  const on = !!(document.getElementById("pf_packsell") || {}).checked;
+  const box = document.getElementById("pf_packBox");
+  const priceWrap = document.getElementById("pf_priceWrap");
+  const packWrap = document.getElementById("pf_packWrap");
+  const unitSel = document.getElementById("pf_unit");
+  if (box) box.style.display = on ? "grid" : "none";
+  if (priceWrap) priceWrap.style.display = on ? "none" : "";
+  if (packWrap) packWrap.style.display = on ? "none" : "";
+  if (unitSel) unitSel.disabled = on;
+  if (on){
+    const w = document.getElementById("pf_weighed");
+    if (w && w.checked) w.checked = false;
+  }
+  packCalcHint();
+}
+INPUTS.pfPackCalc = () => packCalcHint();
+CHANGES.pfPackSell = () => packSellUI();
+CHANGES.pfWeighed = () => {
+  const w = !!(document.getElementById("pf_weighed") || {}).checked;
+  if (w){
+    const ps = document.getElementById("pf_packsell");
+    if (ps && ps.checked) ps.checked = false;
+  }
+  packSellUI();
+};
 ACTIONS.newProduct = () => {
   openModal("منتج جديد", productForm(null),
     `<button class="btn btn-primary" data-action="saveProduct" data-mode="new">حفظ المنتج</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
+  packSellUI();
 };
 ACTIONS.editProduct = d => {
   const p = productById(d.id);
@@ -4074,6 +4210,7 @@ ACTIONS.editProduct = d => {
   openModal("تعديل منتج", productForm(p),
     `<button class="btn btn-primary" data-action="saveProduct" data-mode="edit" data-id="${p.id}">حفظ التعديلات</button>
      <button class="btn" data-action="closeModal">إلغاء</button>`);
+  packSellUI();
 };
 
 function cleanNum(v){
@@ -4088,20 +4225,31 @@ ACTIONS.saveProduct = async d => {
   const g = id => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
   const name = g("pf_name"), barcode = g("pf_barcode").replace(/\s/g, "");
   const weighed = !!(document.getElementById("pf_weighed") || {}).checked;
+  const packSell = !weighed && !!(document.getElementById("pf_packsell") || {}).checked;
   const category = g("pf_cat") || "عام";
-  const unit = weighed ? "كيلو" : (g("pf_unit") || "قطعة");
-  const cost = numFrom(g("pf_cost")), price = numFrom(g("pf_price"));
+  const unit = weighed ? "كيلو" : (packSell ? "قطعة" : (g("pf_unit") || "قطعة"));
+  const cost = numFrom(g("pf_cost"));
+  let price = numFrom(g("pf_price"));
+  let packPrice = 0, packPieces = 0;
+  if (packSell){
+    packPrice = numFrom(g("pf_packprice"));
+    packPieces = numFrom(g("pf_packpieces"));
+    if (!(packPieces > 0)){ toast("اكتب عدد القطع في العبوة", "err"); return; }
+    if (!(packPrice > 0)){ toast("اكتب سعر العبوة", "err"); return; }
+    price = round2(packPrice / packPieces);
+  }
   const stock = numFrom(g("pf_stock")), minStock = numFrom(g("pf_min"));
   const expiry = g("pf_expiry");
   let buyUnit = g("pf_buyunit"), packSize = numFrom(g("pf_pack"));
-  if (!buyUnit) packSize = 0;
-  if (buyUnit && !(packSize > 0)){ toast("اكتب عدد وحدات البيع في " + buyUnit, "err"); return; }
+  if (packSell) packSize = packPieces;
+  else if (!buyUnit) packSize = 0;
+  if (buyUnit && !packSell && !(packSize > 0)){ toast("اكتب عدد وحدات البيع في " + buyUnit, "err"); return; }
   if (!name){ toast("اكتب اسم المنتج", "err"); return; }
   if (price <= 0){ toast("سعر البيع لازم يكون أكبر من صفر", "err"); return; }
   if (barcode && S.products.some(p => p.barcode === barcode && p.id !== d.id)){ toast("الباركود مستخدم لمنتج تاني", "err"); return; }
 
   if (d.mode === "new"){
-    const p = { id: "p_" + uid(), barcode, name, category, unit, cost, price, stock, minStock, expiry, buyUnit, packSize, weighed, createdAt: Date.now() };
+    const p = { id: "p_" + uid(), barcode, name, category, unit, cost, price, stock, minStock, expiry, buyUnit, packSize, weighed, packSell, packPrice: packSell ? packPrice : 0, createdAt: Date.now() };
     await Store.put("products", p);
     S.products.push(p);
     if (stock > 0){
@@ -4113,7 +4261,7 @@ ACTIONS.saveProduct = async d => {
     const p = productById(d.id);
     if (!p) return;
     const oldStock = Number(p.stock);
-    Object.assign(p, { barcode, name, category, unit, cost, price, stock, minStock, expiry, buyUnit, packSize, weighed });
+    Object.assign(p, { barcode, name, category, unit, cost, price, stock, minStock, expiry, buyUnit, packSize, weighed, packSell, packPrice: packSell ? packPrice : 0 });
     await Store.put("products", p);
     if (oldStock !== stock){
       const mv = { id: uid(), ts: Date.now(), pid: p.id, pname: p.name, type: "adjust", qty: round2(stock - oldStock), reason: "تعديل من بيانات المنتج", ref: "", balance: stock };
@@ -4146,7 +4294,7 @@ ACTIONS.confirmDelProduct = async d => {
 };
 
 /* ================= CSV: استيراد وتصدير الأصناف ================= */
-const CSV_HEADERS = ["الباركود","الاسم","القسم","الوحدة","سعر الشراء","سعر البيع","المخزون","الحد الأدنى","وحدة الشراء","عدد في وحدة الشراء","تاريخ الصلاحية","بالوزن"];
+const CSV_HEADERS = ["الباركود","الاسم","القسم","الوحدة","سعر الشراء","سعر البيع","المخزون","الحد الأدنى","وحدة الشراء","عدد في وحدة الشراء","تاريخ الصلاحية","بالوزن","بيتباع بالقطعة من عبوة","سعر العبوة"];
 const CSV_ALIASES = {
   barcode: ["الباركود","باركود","الكود","كود","كودالمنتج","باركودالمنتج","باركوددولي","barcode","code"],
   name:    ["الاسم","اسم","اسمالمنتج","اسمالصنف","الصنف","المنتج","البيان","name","item"],
@@ -4159,7 +4307,9 @@ const CSV_ALIASES = {
   buyUnit: ["وحدهالشراء","وحدهالشرا","العبوه","العبوهالكبري","الكرتونه","الشراءب","buyunit","packunit","unitbuy"],
   pack:    ["عددفيعبوهالشراء","عددفيوحدهالشراء","عددفيفيوحدهالشراء","عددفيفيالوحده","عددفيفيالكرتونه","عددفيعبوه","عددفيهالعبوه","العددفيعبوه","عددفيهالكرتونه","عددفيكرتونه","التحزيم","pack","packsize","qtyperpack","unitsperpack"],
   expiry:  ["تاريخالصلاحيه","الصلاحيه","تاريخالانتهاء","انتهاء","expiry","exp"],
-  weighed: ["بالوزن","يوزن","وزن","weighed","byweight"]
+  weighed: ["بالوزن","يوزن","وزن","weighed","byweight"],
+  packSell: ["بيتباعبالقطعه","بالقطعهمنعبوه","قطعهمنعبوه","بيتباعبالقطعهمنعبوه","packsell","soldbypiece","bypiece"],
+  packPrice: ["سعرالعبوه","سعرالطبق","سعرالكرتونه","packprice","trayprice"]
 };
 
 function normKey(s){
@@ -4226,7 +4376,8 @@ function productsCSV(list){
   list.forEach(p => lines.push([
     p.barcode || "", p.name || "", p.category || "", p.unit || "قطعة",
     String(round2(p.cost)), String(round2(p.price)), String(round2(p.stock)), String(round2(p.minStock)),
-    p.buyUnit || "", p.packSize ? String(p.packSize) : "", p.expiry || "", p.weighed ? "نعم" : ""
+    p.buyUnit || "", p.packSize ? String(p.packSize) : "", p.expiry || "", p.weighed ? "نعم" : "",
+    p.packSell ? "نعم" : "", p.packSell && Number(p.packPrice) > 0 ? String(round2(p.packPrice)) : ""
   ].map(csvCell).join(",")));
   return "\uFEFF" + lines.join("\r\n") + "\r\n";
 }
@@ -4286,6 +4437,9 @@ function readProductsCSV(text, forcedMap){
     const isW = ["نعم","بالوزن","يوزن","true","1","yes"].indexOf(weightFlag) >= 0 || /^(كيلو|كجم|كيلوجرام|كيلوغرام)$/.test(normKey(unitRaw));
     if (isW && !/^(كيلو|كجم|كيلوجرام|كيلوغرام)$/.test(normKey(unitRaw))) warns.push("متعلّم بالوزن والوحدة «" + (unitRaw || "فاضية") + "» — هيتحسب كيلو");
     const buyUnitRaw = get("buyUnit"), packRaw = get("pack"), expRaw = get("expiry");
+    const packSellRaw = normKey(get("packSell")), packPriceRaw = get("packPrice");
+    const isPS = ["نعم","true","1","yes"].indexOf(packSellRaw) >= 0;
+    if (packPriceRaw !== "" && !isNumStr(packPriceRaw)) errs.push("سعر العبوة مش رقم («" + packPriceRaw + "»)");
     if (packRaw !== "" && !isNumStr(packRaw)) errs.push("عدد وحدات البيع مش رقم («" + packRaw + "»)");
     let expiry = "";
     if (expRaw){
@@ -4304,9 +4458,11 @@ function readProductsCSV(text, forcedMap){
 
     const existing = (barcode ? S.products.find(p => String(p.barcode) === barcode) : null)
       || S.products.find(p => normKey(p.name) === normKey(name)) || null;
+    if (isPS && !isW && !(numFrom(packRaw) > 0)) warns.push("معلّم «بالقطعة من عبوة» ومفيش عدد قطع في العبوة — هيتحسب قطعة عادية");
     const rec = {
-      line, name, barcode, category: catRaw || "عام", unit: isW ? "كيلو" : u.unit,
-      weighed: isW, buyUnit: buyUnitRaw || "", packSize: packRaw === "" ? 0 : numFrom(packRaw), expiry,
+      line, name, barcode, category: catRaw || "عام", unit: isW ? "كيلو" : (isPS ? "قطعة" : u.unit),
+      weighed: isW, packSell: isPS && !isW, packPrice: packPriceRaw === "" ? 0 : numFrom(packPriceRaw),
+      buyUnit: buyUnitRaw || "", packSize: packRaw === "" ? 0 : numFrom(packRaw), expiry,
       cost: costRaw === "" ? 0 : numFrom(costRaw),
       price: priceRaw === "" ? 0 : numFrom(priceRaw),
       stock: stockRaw === "" ? 0 : numFrom(stockRaw),
@@ -4325,7 +4481,8 @@ let csvDraft = null, csvText = "", csvName = "", csvMap = null;
 const CSV_FIELDS = [
   ["name", "الاسم"], ["price", "سعر البيع"], ["cost", "سعر الشراء"], ["stock", "المخزون"],
   ["unit", "الوحدة"], ["barcode", "الباركود"], ["category", "القسم"], ["min", "الحد الأدنى"],
-  ["buyUnit", "وحدة الشراء"], ["pack", "عدد في وحدة الشراء"], ["expiry", "تاريخ الصلاحية"], ["weighed", "بالوزن"]
+  ["buyUnit", "وحدة الشراء"], ["pack", "عدد في وحدة الشراء"], ["expiry", "تاريخ الصلاحية"], ["weighed", "بالوزن"],
+  ["packSell", "بيتباع بالقطعة من عبوة"], ["packPrice", "سعر العبوة"]
 ];
 
 async function xlsxToCsv(file){
@@ -4589,6 +4746,7 @@ ACTIONS.doImportCSV = async () => {
       const oldStock = Number(r.existing.stock) || 0;
       const p = Object.assign({}, r.existing, {
         name: r.name, category: r.category, unit: r.unit, weighed: !!r.weighed,
+        packSell: !!r.packSell, packPrice: r.packPrice || 0,
         cost: r.cost, price: r.price, stock: r.stock, minStock: r.minStock
       });
       if (r.buyUnit) p.buyUnit = r.buyUnit;
@@ -4604,7 +4762,8 @@ ACTIONS.doImportCSV = async () => {
     const p = {
       id: "p_" + uid(), barcode: bc, name: r.name, category: r.category, unit: r.unit,
       cost: r.cost, price: r.price, stock: r.stock, minStock: r.minStock,
-      weighed: !!r.weighed, buyUnit: r.buyUnit || "", packSize: r.packSize || 0, expiry: r.expiry || "",
+      weighed: !!r.weighed, packSell: !!r.packSell, packPrice: r.packPrice || 0,
+      buyUnit: r.buyUnit || "", packSize: r.packSize || 0, expiry: r.expiry || "",
       createdAt: now
     };
     writes.push(p); keep.add(p.id); added++;
@@ -6562,6 +6721,15 @@ function buildOrderLine(p, parsed){
     qty = round3(grams / 1000);
     if (!qty) qty = 0.1;
     return { pid: p.id, name: p.name, qty, grams: gramsOf(qty), note, weighed: true };
+  }
+  if (isPackSold(p)){
+    const pack = Number(p.packSize) || 0;
+    if (parsed.unit === "pack"){
+      const n = parsed.qty || 1;
+      return { pid: p.id, name: p.name, qty: round2(n * pack), note: qtyFmt(n) + " " + (p.buyUnit || "عبوة") + " = " + qtyFmt(n * pack) + " قطعة", weighed: false };
+    }
+    const pieces = parsed.qty || 1;
+    return { pid: p.id, name: p.name, qty: round2(pieces), note: qtyFmt(pieces) + " قطعة من " + (p.buyUnit || "العبوة") + " (" + qtyFmt(pack) + ")", weighed: false };
   }
   const pieceAsk = !parsed.unit && looksPackSold(p);
   if (pieceAsk){
