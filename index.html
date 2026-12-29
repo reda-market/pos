@@ -1946,6 +1946,14 @@ function permsOf(u){
   if (isAdmin(u)) return ALL_PERMS.slice();
   return (u.perms || []).slice();
 }
+/* إعدادات المحل (الاسم واللوجو والإيصال وطرق الدفع والترخيص) للمدير بس.
+   المظهر (الوضع واللون) لكل مستخدم. */
+function canManageShop(){
+  const u = AUTH.user;
+  if (!u) return false;
+  if (isAdmin(u)) return true;
+  return permsOf(u).indexOf("backup") >= 0;
+}
 function canOpen(viewName){
   const u = AUTH.user;
   if (!u) return false;                   /* مفيش حد داخل: مفيش صلاحيات */
@@ -2122,6 +2130,7 @@ ACTIONS.copyDevice = () => {
 };
 
 ACTIONS.licenceOpen = () => {
+  if (!document.body.classList.contains("auth-pending") && !canManageShop()){ toast("الترخيص بيديره المدير من حسابه", "err"); return; }
   if (isLicensed()){
     openModal("النسخة", `<div class="help" style="margin:0 0 12px;line-height:1.8">النسخة الكاملة مفعّلة على الجهاز ده.<br>مرخّصة لـ <b>${esc(LICENCE.data.name)}</b>${LICENCE.data.issued ? " · " + esc(LICENCE.data.issued) : ""}.</div>${deviceBoxHTML()}`,
       `<button class="btn" data-action="closeModal">تمام</button>`);
@@ -2182,6 +2191,8 @@ function paintTrialBar(){
   const bar = document.getElementById("trialBar");
   if (!bar) return;
   const on = !isLicensed() && trialActive();
+  const tb = document.querySelector('.tb-act[data-action="licenceOpen"]');
+  if (tb) tb.hidden = !canManageShop();
   document.body.classList.toggle("has-trial", on);
   bar.hidden = !on;
   if (!on) return;
@@ -2219,7 +2230,7 @@ ACTIONS.userMenu = () => {
     <div class="help" style="margin:0 0 4px">الشاشات المسموح لك بيها:</div>
     <div style="margin-bottom:6px">${permsOf(u).map(k => `<span class="chip">${esc(PERM_LABELS[k] || k)}</span>`).join("") || `<span class="chip off">مفيش</span>`}</div>
     <div class="help">الصلاحيات دي بتتظبط من شاشة «المستخدمون».</div>`,
-    `${isLicensed() ? "" : `<button class="btn" data-action="licenceOpen">كود التفعيل</button>`}
+    `${(!isLicensed() && canManageShop()) ? `<button class="btn" data-action="licenceOpen">كود التفعيل</button>` : ""}
      ${(isAdmin(u) || isTrialUser(u)) ? `<button class="btn btn-primary" data-action="usersOpen">المستخدمون والصلاحيات</button>` : ""}
      <button class="btn" data-action="settingsOpen">الإعدادات والمظهر</button>
      <button class="btn" data-action="myPassOpen">تغيير كلمة سري</button>
@@ -2490,6 +2501,7 @@ function receiptHeadHTML(st, rw){
 }
 
 function renderSettings(){
+  const canShop = canManageShop();
   const st = themeST();
   const presets = (window.POSTheme ? POSTheme.PRESETS : []);
   const s = S.settings;
@@ -2521,10 +2533,9 @@ function renderSettings(){
       <p class="help" style="margin:10px 0 0">الإيصالات وبطاقات الأسعار بتتطبع أسود على أبيض مهما كان الوضع، عشان الطابعة الحرارية.</p>
     </div>
 
-    <div class="card card-pad" style="margin-top:14px">
+    ${canShop ? `<div class="card card-pad" style="margin-top:14px">
       <div class="section-title">بيانات المحل على الإيصال</div>
-      <p class="help" style="margin-top:0">الاسم والهاتف واللوجو بيطلعوا فوق الإيصال قبل الأصناف. لو مفيش لوجو، الإيصال بيطلع زي ما هو من غير صورة.</p>
-      <label class="field"><span>اسم المحل</span><input class="input" id="set_name" value="${esc(s.shopName || "")}"></label>
+      <p class="help" style="margin-top:0">الاسم والهاتف واللوجو بيطلعوا فوق الإيصال قبل الأصناف. لو مفيش لوجو، الإيصال بيطلع زي ما هو من غير صورة.</p>      <label class="field"><span>اسم المحل</span><input class="input" id="set_name" value="${esc(s.shopName || "")}"></label>
       <label class="field"><span>الهاتف</span><input class="input mono" id="set_phone" dir="ltr" inputmode="tel" value="${esc(s.shopPhone || "")}"></label>
       <div class="row" style="gap:9px;align-items:center;flex-wrap:wrap;margin:4px 0 10px">
         <label class="btn btn-sm" style="position:relative;overflow:hidden;margin:0">ارفع لوجو من الموبايل
@@ -2540,7 +2551,10 @@ function renderSettings(){
         <div><div class="tiny muted" style="margin-bottom:5px">٨٠ مم</div><div class="rcpt-prev">${receiptHeadHTML(s, 80)}</div></div>
         <div><div class="tiny muted" style="margin-bottom:5px">٥٨ مم</div><div class="rcpt-prev">${receiptHeadHTML(s, 58)}</div></div>
       </div>
-    </div>
+    </div>` : `<div class="card card-pad" style="margin-top:14px">
+      <div class="section-title">بيانات المحل على الإيصال</div>
+      <p class="help" style="margin:0;line-height:1.9">اسم المحل واللوجو وشكل الإيصال وطرق الدفع والعمولات بيظبطها المدير من حسابه. الوضع واللون اللي تحت دول بتوعك إنت.</p>
+    </div>`}
 
     <div class="card card-pad" style="margin-top:14px">
       <div class="section-title">تثبيت البرنامج على الشاشة</div>
@@ -2592,11 +2606,13 @@ ACTIONS.installApp = async () => {
   renderSettings();
 };
 ACTIONS.shopLogoClear = async () => {
+  if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); return; }
   await saveSettings({ shopLogo: "" });
   renderSettings();
   toast("اللوجو اتشال");
 };
 ACTIONS.saveShopBrand = async () => {
+  if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); return; }
   const g = id => ((document.getElementById(id) || {}).value || "").trim();
   await saveSettings({
     shopName: g("set_name") || DEFAULT_SETTINGS.shopName,
@@ -2607,6 +2623,7 @@ ACTIONS.saveShopBrand = async () => {
   toast("اتحفظت بيانات الإيصال");
 };
 CHANGES.shopLogoPick = (v, d, el) => {
+  if (!canManageShop()){ toast("بيانات المحل بيظبطها المدير من حسابه", "err"); if (el) el.value = ""; return; }
   const f = (el.files && el.files[0]) || null;
   if (!f) return;
   if (!/^image\//.test(f.type || "")){ toast("اختار صورة (JPG أو PNG)", "err"); return; }
