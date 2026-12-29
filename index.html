@@ -1319,22 +1319,7 @@ const PAY_LABEL = { cash: "كاش", visa: "فيزا", credit: "آجل" };
 const DEFAULT_PAY_METHODS = [
   { id: "cash", name: "كاش", kind: "cash", dirs: [] },
   { id: "visa", name: "فيزا", kind: "card", dirs: [] },
-  { id: "credit", name: "آجل", kind: "credit", dirs: [] },
-  { id: "vf", name: "فودافون كاش", kind: "wallet", dirs: [
-    { id: "out", label: "سحب", bands: [
-      { from: 0, to: 499, fee: 5, pfee: 1 }, { from: 500, to: 999, fee: 10, pfee: 1 },
-      { from: 1000, to: 1999, fee: 15, pfee: 1 }, { from: 2000, to: 0, fee: 30, pfee: 1 }] },
-    { id: "in", label: "تحويل", bands: [
-      { from: 0, to: 999, fee: 5, pfee: 1 }, { from: 1000, to: 0, fee: 10, pfee: 1 }] }] },
-  { id: "et", name: "اتصالات كاش", kind: "wallet", dirs: [
-    { id: "out", label: "سحب", bands: [
-      { from: 0, to: 499, fee: 5, pfee: 1 }, { from: 500, to: 999, fee: 10, pfee: 1 },
-      { from: 1000, to: 1999, fee: 15, pfee: 5 }, { from: 2000, to: 0, fee: 30, pfee: 5 }] },
-    { id: "in", label: "تحويل", bands: [
-      { from: 0, to: 999, fee: 10, pfee: 3 }, { from: 1000, to: 0, fee: 15, pfee: 5 }] }] },
-  { id: "fawry", name: "فوري", kind: "service", dirs: [
-    { id: "in", label: "دفع", bands: [
-      { from: 0, to: 999, fee: 10, pfee: 3 }, { from: 1000, to: 0, fee: 15, pfee: 5 }] }] }
+  { id: "credit", name: "آجل", kind: "credit", dirs: [] }
 ];
 function payMethods(){ return (S.settings && Array.isArray(S.settings.payMethods) && S.settings.payMethods.length) ? S.settings.payMethods : DEFAULT_PAY_METHODS; }
 function payMethod(id){ return payMethods().find(m => m.id === id) || null; }
