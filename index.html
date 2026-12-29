@@ -6967,10 +6967,14 @@ ACTIONS.resetDemo = () => {
      <button class="btn" data-action="closeModal">إلغاء</button>`);
 };
 ACTIONS.doReset = async () => {
+  const keepUsers = await usersAll();
   await Store.clearAll();
   S.products = []; S.sales = []; S.purchases = []; S.customers = []; S.suppliers = [];
   S.ledger = []; S.movements = []; S.returns = []; S.closes = []; S.supplierPays = []; S.shifts = []; S.openShift = null; S.settings = {};
   await loadState();
+  /* حسابات المستخدمين مش جزء من بيانات المحل — إعادة تعيين البيانات متمسحهمش */
+  if (keepUsers.length) await Store.putMany("users", keepUsers);
+  S.users = await usersAll();
   S.cart = []; S.totalDiscount = 0; S.cashReceived = "";
   closeModal(); renderNav(); go("pos");
   toast("تم إرجاع البيانات التجريبية");
