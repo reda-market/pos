@@ -1752,6 +1752,7 @@ function closeModal(){
   if (S.reloginAfterShiftSlip){ S.reloginAfterShiftSlip = false; clearSession(); AUTH.user = null; showAuth("cashier"); }
   if (activeSpeech) stopSpeech("تم إيقاف التسجيل");
   document.getElementById("overlay").classList.remove("open");
+  if (exitDialog){ exitDialog = false; if (!exitArmed) ensureBackTrap(); }
 }
 document.getElementById("modalClose").addEventListener("click", closeModal);
 document.getElementById("overlay").addEventListener("mousedown", e => {
@@ -2958,6 +2959,7 @@ function go(name){
   document.getElementById("pageSub").textContent = PAGES[name].sub;
   render();
   window.scrollTo({ top: 0 });
+  if (!backDriven) syncBackTrap();
 }
 
 function noAccessScreen(){
@@ -2969,6 +2971,85 @@ function noAccessScreen(){
   document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
   updateCartBar();
 }
+
+/* ================= زر الرجوع في الموبايل =================
+   أندرويد بيقفل البرنامج على طول لما تدوس «رجوع». هنا بنمسك الزر بالـ history:
+   - بنسيب دايمًا مدخل زيادة فوق مدخل الصفحة نفسها (فخ)، فالرجوع يفضل جوه البرنامج.
+   - الرجوع من أي شاشة بيرجّع للشاشة الرئيسية.
+   - الرجوع وإحنا في الرئيسية بيسأل «تخرج من البرنامج؟» قبل ما يقفل.
+   - أي نافذة أو سلة مفتوحة، الرجوع بيقفلها الأول وبس. */
+const HOME_ORDER = ["pos", "invoice", "people", "shift", "products", "purchases", "stock", "reports", "close", "backup"];
+let atTrap = false;       /* إحنا واقفين على مدخل الفخ */
+let backDriven = false;   /* التنقل جاي من زرار الرجوع نفسه */
+let exitArmed = 0;        /* 0 مش بنمشي · 1 الفخ بيتشال · 2 بنطلع بره البرنامج */
+let exitDialog = false;   /* نافذة «تخرج من البرنامج؟» مفتوحة */
+
+function homeView(){ return HOME_ORDER.find(v => canOpen(v)) || "pos"; }
+function backTrapState(){ return { posBack: 1, view: S.view || null }; }
+function pushBackTrap(){
+  try { history.pushState(backTrapState(), ""); atTrap = true; } catch (e){ atTrap = false; }
+}
+function ensureBackTrap(){ if (!atTrap) pushBackTrap(); }
+function syncBackTrap(){
+  if (!atTrap) return;
+  try { history.replaceState(backTrapState(), ""); } catch (e){}
+}
+function initBackGuard(){
+  try { history.replaceState({ posBack: 0 }, ""); atTrap = false; pushBackTrap(); } catch (e){ atTrap = false; }
+}
+/* أي طبقة مفتوحة فوق الشاشة (نافذة أو سلة) الرجوع بيقفلها الأول */
+function closeTopLayer(){
+  const ov = document.getElementById("overlay");
+  if (ov && ov.classList.contains("open")){
+    if (S.reloginAfterShiftSlip) ACTIONS.shiftDone(); else closeModal();
+    return true;
+  }
+  if (S.cartOpen){ setCartOpen(false); return true; }
+  return false;
+}
+function askExit(){
+  exitDialog = true;
+  ensureBackTrap();   /* الفخ بيرجع: الرجوع والنافذة مفتوحة بيلغيها، مش بيقفل البرنامج */
+  openModal("خروج من البرنامج",
+    `<div class="help" style="line-height:1.8">تخرج من البرنامج؟ البيانات محفوظة على الجهاز، وهتلاقيها زي ما هي لما تفتحه تاني.</div>`,
+    `<button class="btn btn-danger" data-action="exitNow">خروج</button>
+     <button class="btn" data-action="exitStay">إلغاء</button>`);
+}
+ACTIONS.exitStay = () => closeModal();
+ACTIONS.exitNow = () => { exitArmed = 1; closeModal(); doExit(); };
+function doExit(){
+  /* أول رجوع بيشيل الفخ، والتاني بيطلع بره البرنامج (أو بيقفله لو متثبت على الشاشة). */
+  try { history.back(); } catch (e){}
+}
+window.addEventListener("popstate", ev => {
+  atTrap = false;
+  if (exitArmed === 1){
+    exitArmed = 2;
+    setTimeout(() => { try { history.back(); } catch (e){} }, 120);
+    setTimeout(() => {
+      if (exitArmed !== 2) return;                 /* مشي خلاص */
+      exitArmed = 0;
+      ensureBackTrap();
+      toast("البرنامج مش بيتقفل من هنا — اقفله من زرار الهوم");
+    }, 900);
+    return;
+  }
+  if (exitArmed === 2) return;                     /* لسه بنطلع بره */
+  const st = ev.state || {};
+  if (st.posBack === 1){ atTrap = true; syncBackTrap(); return; }  /* رجع لمدخل الفخ (زرار التقدم) */
+  /* رجعنا لمدخل الصفحة الأساسي وإحنا لسه جوه البرنامج */
+  if (closeTopLayer()){ ensureBackTrap(); return; }
+  const home = homeView();
+  const cur = S.view || null;
+  if (cur && cur !== home && !document.body.classList.contains("auth-pending")){
+    backDriven = true;
+    try { go(home); } finally { backDriven = false; }
+    ensureBackTrap();
+    return;
+  }
+  askExit();                                       /* إحنا في الرئيسية: نسأل قبل الخروج */
+});
+window.addEventListener("pageshow", e => { if (e.persisted) initBackGuard(); });
 
 function render(){
   const page = PAGES[S.view] || PAGES.pos;
@@ -7766,6 +7847,7 @@ async function bootAuth(){
 }
 
 (async function boot(){
+  initBackGuard();
   try {
     await Store.init();
     _persist = await probePersistence();
