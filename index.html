@@ -1702,10 +1702,15 @@ document.addEventListener("keydown", ev => {
 
 const PERM_LABELS = {
   pos: "الكاشير", products: "المنتجات", invoice: "الفاتورة", purchases: "المشتريات",
-  stock: "المخزون", people: "العملاء والموردون", reports: "التقارير",
+  stock: "المخزون", customers: "العملاء", suppliers: "الموردون", reports: "التقارير",
   close: "تقفيل اليوم", shift: "تسليم الشفت", backup: "نسخة احتياطية"
 };
 const ALL_PERMS = Object.keys(PERM_LABELS);
+/* «العملاء والموردون» بقت صلاحيتين منفصلتين وشاشة واحدة:
+   أي واحدة فيهم تفتح الشاشة، والتبويب اللي جوه بيتبع صلاحيته لوحده. */
+const VIEW_PERMS = { people: ["customers", "suppliers"] };
+const LEGACY_PEOPLE_PERM = "people";
+function viewPerms(v){ return VIEW_PERMS[v] || [v]; }
 const CASHIER_DEFAULT = ["pos", "invoice"];
 const SESSION_KEY = "smpos_session_v1";
 const CASHIER_MODE_KEY = "smpos_cashier_mode_v1";
@@ -1955,12 +1960,20 @@ function trialLeftText(u){
 function permsOf(u){
   if (!u) return [];
   if (isAdmin(u)) return ALL_PERMS.slice();
-  return (u.perms || []).slice();
+  const raw = (u.perms || []).slice();
+  /* حساب قديم لسه شايل الصلاحية المدموجة: بياخد الاتنين مع بعض،
+     عشان ما يخسرش وصوله وهو مش طالب حاجة. */
+  if (raw.indexOf(LEGACY_PEOPLE_PERM) >= 0){
+    const out = raw.filter(k => k !== LEGACY_PEOPLE_PERM);
+    ["customers", "suppliers"].forEach(k => { if (out.indexOf(k) < 0) out.push(k); });
+    return out;
+  }
+  return raw;
 }
 /* إعدادات المحل (الاسم واللوجو والإيصال وطرق الدفع والترخيص) للمدير بس.
    المظهر (الوضع واللون) لكل مستخدم. */
 /* الشاشات اللي بتتقفل في وضع الكاشير مهما كانت صلاحياته.
-   «العملاء والموردون» و«تسليم الشفت» مش هنا: بيتبعوا الصلاحية اللي المدير بيديها. */
+   «العملاء» و«الموردون» و«تسليم الشفت» مش هنا: بيتبعوا الصلاحية اللي المدير بيديها. */
 const LOCKED_MANAGER_VIEWS = ["purchases","stock","reports","close","backup","users","settings"];
 function canManageShopUser(u){
   return !!u && (isAdmin(u) || permsOf(u).indexOf("backup") >= 0);
@@ -1981,7 +1994,24 @@ function canOpen(viewName){
   if (S.locked && LOCKED_MANAGER_VIEWS.indexOf(viewName) >= 0) return false;
   if (viewName === "settings") return true;   /* المظهر والإيصال والتثبيت للكل */
   if (viewName === "users") return isAdmin(u) || isTrialUser(u);
-  return permsOf(u).indexOf(viewName) >= 0;
+  const held = permsOf(u);
+  return viewPerms(viewName).some(k => held.indexOf(k) >= 0);
+}
+/* ---------- ترحيل الصلاحية المدموجة ----------
+   اللي معاه «people» في الداتابيز بياخد customers و suppliers مرة واحدة،
+   ويتشال منه القديمة، فاللي يشوفه في شاشة المستخدمين هو الصح. */
+async function migratePeoplePerms(users){
+  let changed = 0;
+  for (const u of (users || [])){
+    if (!u || isAdmin(u)) continue;
+    const raw = Array.isArray(u.perms) ? u.perms.slice() : [];
+    if (raw.indexOf(LEGACY_PEOPLE_PERM) < 0) continue;
+    const next = raw.filter(k => k !== LEGACY_PEOPLE_PERM);
+    ["customers", "suppliers"].forEach(k => { if (next.indexOf(k) < 0) next.push(k); });
+    u.perms = next;
+    try { await Store.put("users", u); changed++; } catch (e){}
+  }
+  return changed;
 }
 function firstAllowed(){
   const order = ["pos","invoice","people","shift","products","purchases","stock","reports","close","backup"];
@@ -2297,7 +2327,7 @@ function userRowHTML(u){
   chips.push(isAdmin(u) ? `<span class="chip admin">مدير</span>` : `<span class="chip">كاشير</span>`);
   if (isTrialUser(u) && !isLicensed()) chips.push(`<span class="chip trial">تجربة · فاضل ${esc(trialLeftText(u))}</span>`);
   if (u.active === false) chips.push(`<span class="chip off">موقوف</span>`);
-  const perms = isAdmin(u) ? ALL_PERMS : (u.perms || []);
+  const perms = permsOf(u);
   return `
     <div class="user-row">
       <span class="user-chip" style="pointer-events:none;max-width:none;padding:4px 10px 4px 4px"><span class="av">${esc(String(u.name || "?").charAt(0))}</span></span>
@@ -2351,7 +2381,7 @@ function renderUsers(){
 /* ---------- إضافة وتعديل المستخدمين ---------- */
 function openUserForm(u){
   const isNew = !u;
-  const perms = u ? (isAdmin(u) ? ALL_PERMS : (u.perms || [])) : CASHIER_DEFAULT;
+  const perms = u ? permsOf(u) : CASHIER_DEFAULT;
   openModal(isNew ? "مستخدم جديد" : "تعديل مستخدم", `
     <label class="field"><span>الاسم</span>
       <input class="input" id="u_name" value="${esc(u ? u.name : "")}" placeholder="مثال: محمد الكاشير"></label>
@@ -2779,10 +2809,17 @@ function updateLowBadge(){
 
 function renderNav(){
   document.getElementById("brandName").textContent = S.settings.shopName || "المحل";
+  const pplLabel = peopleLabel();
   $$(".nav-item").forEach(b => {
     b.onclick = () => go(b.dataset.view);
     const mgr = MANAGER_VIEWS.indexOf(b.dataset.view) >= 0;
     b.style.display = ((S.locked && mgr) || !canOpen(b.dataset.view)) ? "none" : "";
+    if (b.dataset.view === "people"){
+      const sp = b.querySelector("span:not(.nav-badge)");
+      if (sp) sp.textContent = b.classList.contains("mnav-item")
+        ? (pplLabel === "الموردون" ? "موردين" : "عملاء")
+        : pplLabel;
+    }
   });
   document.body.classList.toggle("is-locked", !!S.locked);
   const ll = document.getElementById("lockLabel");
@@ -5714,34 +5751,55 @@ ACTIONS.saveAdjust = async d => {
 };
 
 /* ================= العملاء والموردون ================= */
+/* الشاشة دي فيها تبويبين، وكل تبويب بيتبع صلاحيته لوحده:
+   اللي معاه «العملاء» بس ما يشوفش الموردين وأسعارهم، واللي معاه «الموردون» بس
+   ما يشوفش أرصدة العملاء. اللي معاه الاتنين بيشوف التبويبين زي الأول. */
+function peopleScope(){
+  return { customers: canOpen("customers"), suppliers: canOpen("suppliers") };
+}
+function peopleLabel(){
+  const sc = peopleScope();
+  if (sc.customers && sc.suppliers) return "العملاء والموردون";
+  if (sc.suppliers) return "الموردون";
+  return "العملاء";
+}
 function renderPeople(){
-  const receivable = round2(S.customers.reduce((a, c) => a + Math.max(0, customerBalance(c.id)), 0));
+  const sc = peopleScope();
+  if (!sc[S.peopleTab]) S.peopleTab = sc.customers ? "customers" : "suppliers";
+  const receivable = sc.customers ? round2(S.customers.reduce((a, c) => a + Math.max(0, customerBalance(c.id)), 0)) : 0;
+  const both = sc.customers && sc.suppliers;
+  const custStats = sc.customers ? `
+        <div class="s"><div class="l">عدد العملاء</div><div class="v">${num0(S.customers.length)}</div></div>
+        <div class="s"><div class="l">إجمالي الآجل المستحق</div><div class="v" style="color:var(--danger)">${money(receivable)}</div></div>` : "";
+  const supStats = sc.suppliers ? `
+        <div class="s"><div class="l">عدد الموردين</div><div class="v">${num0(S.suppliers.length)}</div></div>
+        <div class="s"><div class="l">مستحق للموردين</div><div class="v" style="color:var(--danger)">${money(payablesTotal())}</div></div>` : "";
+  document.getElementById("pageTitle").textContent = peopleLabel();
   view.innerHTML = `
     <div class="page-head">
-      <div class="stat-strip">
-        <div class="s"><div class="l">عدد العملاء</div><div class="v">${num0(S.customers.length)}</div></div>
-        <div class="s"><div class="l">إجمالي الآجل المستحق</div><div class="v" style="color:var(--danger)">${money(receivable)}</div></div>
-        <div class="s"><div class="l">عدد الموردين</div><div class="v">${num0(S.suppliers.length)}</div></div>
-        <div class="s"><div class="l">مستحق للموردين</div><div class="v" style="color:var(--danger)">${money(payablesTotal())}</div></div>
+      <div class="stat-strip">${custStats}${supStats}
       </div>
       <button class="btn btn-primary" data-action="${S.peopleTab === "customers" ? "newCustomer" : "newSupplier"}">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         ${S.peopleTab === "customers" ? "عميل جديد" : "مورد جديد"}
       </button>
     </div>
-    <div class="tabs">
+    ${both ? `<div class="tabs">
       <button class="tab ${S.peopleTab === "customers" ? "active" : ""}" data-action="peopleTab" data-tab="customers">العملاء</button>
       <button class="tab ${S.peopleTab === "suppliers" ? "active" : ""}" data-action="peopleTab" data-tab="suppliers">الموردون</button>
-    </div>
+    </div>` : ""}
     <div id="peopleBody"></div>`;
   renderPeopleBody();
 }
 
-ACTIONS.peopleTab = d => { S.peopleTab = d.tab; renderPeople(); };
+ACTIONS.peopleTab = d => { if (!peopleScope()[d.tab]) return; S.peopleTab = d.tab; renderPeople(); };
 
 function renderPeopleBody(){
   const body = document.getElementById("peopleBody");
   if (!body) return;
+  const sc = peopleScope();
+  if (S.peopleTab === "suppliers" && !sc.suppliers) S.peopleTab = "customers";
+  if (S.peopleTab === "customers" && !sc.customers) S.peopleTab = "suppliers";
   if (S.peopleTab === "suppliers") return renderSupplierTable(body);
   const list = S.customers;
   body.innerHTML = list.length ? `
@@ -5813,9 +5871,12 @@ function customerForm(c){
       <input class="input" id="cf_notes" value="${esc(c ? c.notes : "")}" placeholder="اتفاقات السداد..."></label>
   </div>`;
 }
-ACTIONS.newCustomer = () => openModal("عميل جديد", customerForm(null),
+ACTIONS.newCustomer = () => {
+  if (!canOpen("customers")) return toast("الحساب ده مش مسموح له يفتح العملاء", "err");
+  openModal("عميل جديد", customerForm(null),
   `<button class="btn btn-primary" data-action="saveCustomer" data-mode="new">حفظ</button>
    <button class="btn" data-action="closeModal">إلغاء</button>`);
+};
 ACTIONS.editCustomer = d => {
   const c = customerById(d.id);
   if (!c) return;
@@ -5999,9 +6060,12 @@ function supplierForm(s){
       <input class="input" id="sf_notes" value="${esc(s ? s.notes : "")}" placeholder="مواعيد التوريد / شروط الدفع"></label>
   </div>`;
 }
-ACTIONS.newSupplier = () => openModal("مورد جديد", supplierForm(null),
+ACTIONS.newSupplier = () => {
+  if (!canOpen("suppliers")) return toast("الحساب ده مش مسموح له يفتح الموردين", "err");
+  openModal("مورد جديد", supplierForm(null),
   `<button class="btn btn-primary" data-action="saveSupplier" data-mode="new">حفظ</button>
    <button class="btn" data-action="closeModal">إلغاء</button>`);
+};
 ACTIONS.editSupplier = d => {
   const s = supplierById(d.id);
   if (!s) return;
@@ -7392,6 +7456,7 @@ document.addEventListener("keydown", e => {
 async function bootAuth(){
   await ensureDefaultUsers();
   S.users = await usersAll();
+  try { await migratePeoplePerms(S.users); } catch (e){}
   try { if (!localStorage.getItem("smpos_first_open_v1")) localStorage.setItem("smpos_first_open_v1", String(Date.now())); } catch (e){}
   await deviceInit();
   licenceLoad();
