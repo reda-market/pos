@@ -1427,7 +1427,9 @@ function seedData(){
   const now = new Date();
 
   const addSale = (daysAgo, hh, mm, lines, payment, custId, disc) => {
-    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hh, mm, 0, 0).getTime();
+    let ts = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hh, mm, 0, 0).getTime();
+    /* بيانات العرض متسجلش فاتورة في المستقبل لو فتحت البرنامج بدري */
+    if (ts > now) ts = now - (7 + (counter % 6) * 9) * 60000;
     const items = lines.map(([pid, qty]) => {
       const p = byId[pid];
       return { pid, name: p.name, unit: p.unit, price: p.price, cost: p.cost, qty, disc: 0 };
@@ -2926,7 +2928,7 @@ function updateTotals(){
     if (v) v.textContent = money(Math.abs(ch));
   }
   const cc = document.getElementById("cartCount");
-  if (cc) cc.textContent = num0(S.cart.length) + " صنف · " + num0(S.cart.reduce((a, i) => a + i.qty, 0)) + " وحدة";
+  if (cc) cc.textContent = num0(S.cart.length) + " صنف · " + qtyFmt(S.cart.reduce((a, i) => a + i.qty, 0)) + " وحدة";
   updateCartBar();
 }
 
@@ -2937,7 +2939,7 @@ function updateCartBar(){
   bar.hidden = n === 0;
   const c = document.getElementById("cbCount");
   const t = document.getElementById("cbTotal");
-  if (c) c.textContent = num0(n) + " صنف · " + num0(S.cart.reduce((a, i) => a + i.qty, 0)) + " وحدة";
+  if (c) c.textContent = num0(n) + " صنف · " + qtyFmt(S.cart.reduce((a, i) => a + i.qty, 0)) + " وحدة";
   if (t) t.textContent = money(cartTotals().total);
 }
 
@@ -4234,15 +4236,17 @@ function drawReturnModal(){
     const left = round2(it.qty - ret);
     const q = Number(d.lines[it.pid]) || 0;
     const unit = lineNetUnit(sale, it);
+    const wq = isWeighed(productById(it.pid));
+    const fq = v => wq ? qtyFmt(v) + " كجم" : qtyFmt(v);
     return `<tr>
       <td>
         <div class="bold small">${esc(it.name)}</div>
-        <div class="tiny muted ret-meta">${moneyBare(unit)} للوحدة · اترجع ${num0(ret)} من ${num0(it.qty)}</div>
+        <div class="tiny muted ret-meta">${moneyBare(unit)} ${wq ? "للكيلو" : "للوحدة"} · اترجع ${fq(ret)} من ${fq(it.qty)}</div>
       </td>
-      <td class="num bold">${num0(left)}</td>
+      <td class="num bold">${fq(left)}</td>
       <td class="ret-qty" style="width:104px">
         <input class="input input-sm" style="text-align:center;width:100%" inputmode="decimal" placeholder="0"
-               value="${q ? num0(q) : ""}" data-change="retQty" data-pid="${it.pid}" ${left <= 0 ? "disabled" : ""}>
+               value="${q ? qtyFmt(q) : ""}" data-change="retQty" data-pid="${it.pid}" ${left <= 0 ? "disabled" : ""}>
       </td>
       <td class="num bold col-hide">${moneyBare(round2(unit * q))}</td>
     </tr>`;
@@ -4498,7 +4502,7 @@ function dayFigures(day){
   );
   const cashIn = sum(rets.filter(r => r.method === "exchange" && r.diff > 0), r => r.diff);
   const creditRefunds = sum(rets.filter(r => r.method === "credit"), r => r.returnedTotal);
-  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, count: sales.filter(s => s.kind !== "service").length };
+  return { sales, rets, cashSales, visaSales, creditSales, cashRefunds, cashIn, creditRefunds, walletCash, count: sales.filter(s => s.kind !== "service").length, cashCount: sales.filter(s => s.payment === "cash" && s.kind !== "service").length };
 }
 function closeForDay(day){ return S.closes.filter(c => c.day === day).sort((a, b) => b.ts - a.ts)[0] || null; }
 
@@ -4513,7 +4517,7 @@ function renderClose(){
   const history = S.closes.slice().sort((a, b) => b.ts - a.ts);
   view.innerHTML = `
     <div class="kpi-grid" style="margin-bottom:16px">
-      <div class="kpi"><div class="k-label">مبيعات كاش</div><div class="k-value">${money(f.cashSales)}</div><div class="k-note">${num0(f.count)} فاتورة النهاردة</div></div>
+      <div class="kpi"><div class="k-label">مبيعات كاش</div><div class="k-value">${money(f.cashSales)}</div><div class="k-note">${num0(f.cashCount)} فاتورة النهاردة</div></div>
       <div class="kpi"><div class="k-label">فيزا</div><div class="k-value">${money(f.visaSales)}</div><div class="k-note">مش بتدخل الدرج</div></div>
       <div class="kpi"><div class="k-label">آجل</div><div class="k-value">${money(f.creditSales)}</div><div class="k-note">على حسابات العملاء</div></div>
       <div class="kpi"><div class="k-label">مرتجعات كاش</div><div class="k-value" style="color:${f.cashRefunds ? "var(--danger)" : "inherit"}">${money(f.cashRefunds)}</div><div class="k-note">${num0(f.rets.length)} مرتجع النهاردة</div></div>
@@ -4596,7 +4600,7 @@ ACTIONS.saveClose = async () => {
     float, expected, counted, diff: round2(counted - expected),
     cashSales: f.cashSales, visaSales: f.visaSales, creditSales: f.creditSales,
     cashRefunds: f.cashRefunds, cashIn: f.cashIn, creditRefunds: f.creditRefunds, walletCash: f.walletCash || 0,
-    salesCount: f.count, returnsCount: f.rets.length,
+    salesCount: f.count, cashCount: f.cashCount, returnsCount: f.rets.length,
     note: String(S.closeNote || "").trim()
   };
   try {
@@ -4627,7 +4631,7 @@ function closeHTML(rec){
       <thead><tr><th>البيان</th><th class="num">المبلغ</th></tr></thead>
       <tbody>
         <tr><td>رصيد افتتاحي في الدرج</td><td class="num">${moneyBare(rec.float)}</td></tr>
-        <tr><td>مبيعات كاش (${num0(rec.salesCount)} فاتورة)</td><td class="num">${moneyBare(rec.cashSales)}</td></tr>
+        <tr><td>مبيعات كاش (${num0(rec.cashCount || rec.salesCount)} فاتورة)</td><td class="num">${moneyBare(rec.cashSales)}</td></tr>
         ${rec.cashIn ? `<tr><td>فروق استبدال مدفوعة كاش</td><td class="num">${moneyBare(rec.cashIn)}</td></tr>` : ""}
         <tr><td>مرتجعات كاش (${num0(rec.returnsCount)} مرتجع)</td><td class="num">−${moneyBare(rec.cashRefunds)}</td></tr>
         <tr class="stmt-open"><td><b>المتوقع في الدرج</b></td><td class="num bold">${moneyBare(rec.expected)}</td></tr>
@@ -4643,7 +4647,7 @@ function closeHTML(rec){
   </div>`;
 }
 function showCloseModal(rec){
-  openModal("تقفيل يوم " + rec.day, `<div class="scroll-x">${closeHTML(rec)}</div>`,
+  openModal("تقفيل يوم " + fmtDateShort(new Date(rec.day + "T12:00:00").getTime()), `<div class="scroll-x">${closeHTML(rec)}</div>`,
     `<button class="btn btn-primary" data-action="printClose" data-id="${rec.id}">طباعة</button>
      <button class="btn" data-action="closeModal">تم</button>`, true);
 }
@@ -6228,7 +6232,16 @@ function renderReports(){
     e.revenue = round2(e.revenue + sign * amount);
     e.cost = round2(e.cost + sign * i.cost * i.qty);
   };
-  sales.forEach(s => s.items.forEach(i => bump({ pid: i.pid, name: i.name, qty: i.qty, price: i.price, cost: i.cost, amount: i.price * i.qty - (Number(i.disc) || 0) }, 1)));
+  sales.forEach(s => {
+    const lineDiscTotal = round2(s.items.reduce((a, x) => a + (Number(x.disc) || 0), 0));
+    const extra = round2((Number(s.discount) || 0) - lineDiscTotal);
+    s.items.forEach(i => {
+      const lineAmount = round2(i.price * i.qty - (Number(i.disc) || 0));
+      const share = s.subtotal ? lineAmount / s.subtotal : 0;
+      const amount = round2(lineAmount - extra * share);
+      bump({ pid: i.pid, name: i.name, qty: i.qty, cost: i.cost, amount }, 1);
+    });
+  });
   rets.forEach(x => {
     x.items.forEach(i => bump({ pid: i.pid, name: i.name, qty: i.qty, cost: i.cost, amount: i.amount }, -1));
     (x.exItems || []).forEach(i => bump({ pid: i.pid, name: i.name, qty: i.qty, cost: i.cost, amount: i.price * i.qty }, 1));
@@ -6347,7 +6360,7 @@ function renderReports(){
         <thead><tr><th>المنتج</th><th class="num">الكمية المباعة</th><th class="num">المبيعات</th><th class="num">التكلفة</th><th class="num">الربح</th><th class="num">الهامش</th></tr></thead>
         <tbody>${byProfit.length ? byProfit.map(e => `<tr>
           <td>${esc(e.name)}</td>
-          <td class="num">${num0(e.qty)}</td>
+          <td class="num">${qtyFmt(e.qty)}</td>
           <td class="num">${moneyBare(e.revenue)}</td>
           <td class="num muted">${moneyBare(e.cost)}</td>
           <td class="num bold" style="color:${e.profit >= 0 ? "var(--accent-text)" : "var(--danger)"}">${moneyBare(e.profit)}</td>
@@ -6659,7 +6672,8 @@ function backupPayload(){
     app: "supermarket-pos", version: 1, exportedAt: new Date().toISOString(),
     settings: S.settings, products: S.products, sales: S.sales, purchases: S.purchases,
     customers: S.customers, suppliers: S.suppliers, ledger: S.ledger, movements: S.movements,
-    returns: S.returns, closes: S.closes, supplierPays: S.supplierPays, shifts: S.shifts
+    returns: S.returns, closes: S.closes, supplierPays: S.supplierPays, shifts: S.shifts,
+    users: (S.users || []).map(u => Object.assign({}, u))
   };
 }
 
@@ -6895,17 +6909,23 @@ let pendingImport = null;
 ACTIONS.doImport = async () => {
   const data = pendingImport;
   if (!data) return;
+  const keepUsers = await usersAll();
   await Store.clearAll();
   const sets = ["products","sales","purchases","customers","suppliers","ledger","movements","returns","closes","supplierPays","shifts"];
   for (const k of sets){
     const arr = Array.isArray(data[k]) ? data[k] : [];
     if (arr.length) await Store.putMany(k, arr);
   }
+  /* المستخدمون جزء من البيانات: لو الملف فيه مستخدمين نستعيدهم، ولو ملف قديم
+     مش فيه مستخدمين نرجّع اللي على الجهاز زي ما كان بدل ما يتمسحوا. */
+  if (Array.isArray(data.users) && data.users.length) await Store.putMany("users", data.users);
+  else if (keepUsers.length) await Store.putMany("users", keepUsers);
   await Store.put("settings", Object.assign({}, DEFAULT_SETTINGS, data.settings || {}));
   await Store.put("meta", { id: "seed", at: Date.now(), imported: true });
   pendingImport = null;
   closeModal();
   await loadState();
+  S.users = await usersAll();
   renderNav(); go("pos");
   toast("تم استيراد البيانات");
 };
