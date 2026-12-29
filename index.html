@@ -274,6 +274,37 @@ table.tbl .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 }
 .scan-input::placeholder{font-weight:500;color:var(--muted-faint);letter-spacing:0}
 .scan-input:focus{box-shadow:0 0 0 4px var(--ring)}
+/* زرار المسح بكاميرا الموبايل جنب خانة الباركود */
+.scan-bar .scan-cam{
+  flex:0 0 auto;width:58px;min-height:58px;padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border:2px solid var(--accent);background:var(--card);color:var(--accent-text);border-radius:12px;
+}
+.scan-bar .scan-cam:hover{background:var(--accent-soft)}
+.scan-bar .scan-cam:active{transform:translateY(1px)}
+.scan-bar .scan-cam svg{display:block}
+/* شاشة الكاميرا */
+.cam-wrap{position:relative;background:#0b0f0e;border-radius:14px;overflow:hidden;height:min(58vh,440px)}
+.cam-video{width:100%;height:100%;object-fit:cover;display:block;background:#0b0f0e}
+.cam-frame{
+  position:absolute;left:6%;right:6%;top:33%;bottom:39%;border:2px solid rgba(255,255,255,.92);
+  border-radius:12px;box-shadow:0 0 0 2000px rgba(0,0,0,.30);
+}
+.cam-frame::after{
+  content:"";position:absolute;left:5%;right:5%;top:50%;height:2px;background:rgba(255,255,255,.8);
+  box-shadow:0 0 10px rgba(255,255,255,.75);animation:camsweep 2.4s ease-in-out infinite;
+}
+@keyframes camsweep{0%,100%{transform:translateY(-36px)}50%{transform:translateY(36px)}}
+.cam-hint{
+  position:absolute;left:8px;right:8px;bottom:9px;text-align:center;color:#fff;font-size:12.5px;font-weight:600;
+  text-shadow:0 1px 4px rgba(0,0,0,.85);
+}
+.cam-msg{background:var(--warn-soft);border:1px solid var(--warn);color:var(--warn-ink);border-radius:12px;padding:13px 14px;font-size:13px;line-height:1.65}
+.cam-msg b,.cam-note b{display:block;font-size:14.5px;margin-bottom:6px}
+#modal.cam-modal{display:flex;flex-direction:column}
+#modalBody.cam-body{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
+#modalBody.cam-body .cam-wrap{flex:1 1 auto;height:auto;min-height:240px}
+#modalBody.cam-body-error{justify-content:center}
+.cam-note{background:var(--surface-3);border:1px solid var(--line);border-radius:12px;padding:13px 14px;font-size:13px;line-height:1.65}
 .prod-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .prod-card{
   text-align:right;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;min-height:96px;
@@ -580,6 +611,8 @@ body.is-locked .mgr-only{display:none!important}
   .pos-tools{position:sticky;top:0;z-index:16;background:var(--bg);padding:2px 0 10px;margin:-2px 0 4px}
   .scan-bar{margin-bottom:10px;gap:8px;min-width:0}
   .scan-bar .btn{padding:0 16px}
+  .scan-bar .scan-cam{padding:0;width:52px;flex:0 0 52px;min-height:52px}
+  .cam-wrap{height:min(52vh,380px)}
   .scan-input{min-height:52px;font-size:15px;min-width:0;width:100%}
   .pos-tools .row{flex-wrap:nowrap;gap:8px}
   .pos-tools .search{flex:1 1 auto;min-width:0}
@@ -1785,6 +1818,10 @@ function openModal(title, bodyHTML, footHTML, wide){
   if (first) setTimeout(() => first.focus(), 60);
 }
 function closeModal(){
+  if (camState) camStop();
+  const cm = document.getElementById("modal"), cb = document.getElementById("modalBody");
+  if (cm) cm.classList.remove("cam-modal");
+  if (cb) cb.classList.remove("cam-body", "cam-body-error");
   if (S.reloginAfterShiftSlip){ S.reloginAfterShiftSlip = false; clearSession(); AUTH.user = null; showAuth("cashier"); }
   if (activeSpeech) stopSpeech("تم إيقاف التسجيل");
   document.getElementById("overlay").classList.remove("open");
@@ -3195,10 +3232,22 @@ function addFromCard(pid, raw){
   focusCardQty(pid);
 }
 
+/* نفس الباركود بيتقرا ١٣ رقم على أجهزة و١٢ رقم على غيرها (UPC-A مقابل EAN-13)،
+   فبنجرب الصيغتين قبل ما نقول مفيش منتج. */
+function barcodeAliases(c){
+  const out = [c];
+  if (/^\d{12}$/.test(c)) out.push("0" + c);
+  if (/^\d{13}$/.test(c) && c.charAt(0) === "0") out.push(c.slice(1));
+  return out;
+}
 function addByBarcode(code){
   const c = String(code || "").trim();
   if (!c) return;
   let p = S.products.find(x => String(x.barcode) === c);
+  if (!p){
+    const al = barcodeAliases(c);
+    if (al.length > 1) p = S.products.find(x => al.indexOf(String(x.barcode)) > -1);
+  }
   if (!p) p = S.products.find(x => x.name.includes(c));
   if (!p){ toast("لا يوجد منتج بهذا الباركود: " + c, "err"); return; }
   if (expiredBlocked(p)) return;
@@ -3398,6 +3447,187 @@ function setCartOpen(v){
 ACTIONS.openCart = () => setCartOpen(true);
 ACTIONS.closeCart = () => setCartOpen(false);
 
+/* ================= مسح الباركود بكاميرا الموبايل =================
+   بيستخدم BarcodeDetector المدمج في المتصفح (كروم أندرويد) — مفيش أي مكتبة
+   خارجية ولا CDN، عشان التطبيق يفضل ملف واحد شغال أوفلاين. الكود اللي بيتقرأ
+   بيدخل على نفس مسار قارئ الباركود بالظبط: addByBarcode. */
+const CAM_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"];
+var camState = null, camDone = false;
+
+function camApi(){ return (typeof window.BarcodeDetector === "function") ? window.BarcodeDetector : null; }
+function camEnvOk(){ return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+function camHintEl(t){ const h = document.getElementById("camHint"); if (h && t != null) h.textContent = t; }
+function camFoot(html){ const f = document.getElementById("modalFoot"); if (f) f.innerHTML = html; }
+const CAM_FOOT_LIVE = '<button class="btn" data-action="closeModal">إغلاق</button>';
+const CAM_FOOT_RETRY = '<button class="btn btn-primary" data-action="camRetry">حاول تاني</button><button class="btn" data-action="closeModal">إغلاق</button>';
+
+function camStop(){
+  const st = camState;
+  camState = null;
+  if (!st) return;
+  try { if (st.timer) clearInterval(st.timer); } catch (e){}
+  try { if (st.stream) st.stream.getTracks().forEach(t => { try { t.stop(); } catch (e){} }); } catch (e){}
+  const v = document.getElementById("camVideo");
+  if (v){ try { v.pause(); } catch (e){} try { v.srcObject = null; } catch (e){} }
+}
+
+function camSheet(body, foot){
+  openModal("مسح الباركود بالكاميرا", body, foot || CAM_FOOT_LIVE);
+  const m = document.getElementById("modal"), b = document.getElementById("modalBody");
+  if (m) m.classList.add("cam-modal");
+  if (b) b.classList.add("cam-body");
+}
+
+function camUnsupported(){
+  camStop();
+  camSheet(`<div class="cam-note">
+      <b>المتصفح ده مش بيدعم قراءة الباركود بالكاميرا.</b>
+      <div class="small" style="margin-top:8px">قراءة الباركود بالكاميرا محتاجة كروم على أندرويد. على المتصفح ده استخدم قارئ الباركود العادي، أو اكتب الرقم في خانة الباركود ودوس Enter.</div>
+    </div>`, '<button class="btn" data-action="closeModal">تمام</button>');
+}
+
+function camEnvBad(){
+  camStop();
+  camSheet(`<div class="cam-note">
+      <b>الكاميرا مش متاحة في الفتحة دي.</b>
+      <div class="small" style="margin-top:8px">الكاميرا بتشتغل لما تفتح البرنامج من اللينك بتاعه (https) على كروم في الموبايل. لو فاتح نسخة محلية على الجهاز، استخدم قارئ الباركود أو اكتب الرقم في الخانة.</div>
+    </div>`, '<button class="btn" data-action="closeModal">تمام</button>');
+}
+
+function camFail(e){
+  const name = (e && e.name) || "";
+  camStop();
+  const wrap = document.getElementById("camWrap");
+  const msg = document.getElementById("camMsg");
+  camHintEl("");
+  if (wrap) wrap.style.display = "none";
+  const help = document.getElementById("camHelp");
+  if (help) help.hidden = true;
+  const mb = document.getElementById("modalBody");
+  if (mb) mb.classList.add("cam-body-error");
+  if (!msg) return;
+  let head, body;
+  if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError"){
+    head = "المتصفح رفض فتح الكاميرا";
+    body = "لازم تسمح للصفحة باستخدام الكاميرا. في كروم: دوس على علامة القفل اللي جنب اللينك ← «الأذونات» ← «الكاميرا» ← «السماح»، وبعدين اضغط «حاول تاني».";
+  } else if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError"){
+    head = "مفيش كاميرا متاحة";
+    body = "الجهاز مش لاقي كاميرا. لو الكاميرا شغالة في تطبيق تاني، اقفله وجرّب تاني.";
+  } else if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError"){
+    head = "الكاميرا مشغولة";
+    body = "تطبيق تاني فاتح الكاميرا. اقفله واضغط «حاول تاني».";
+  } else if (name === "NoFormats" || name === "NoDetector" || name === "DetectFail"){
+    head = "المتصفح مش قادر يقرأ باركود من الكاميرا";
+    body = "المتصفح ده مش بيدعم قراءة الباركود من الكاميرا. استخدم قارئ الباركود أو اكتب الرقم في الخانة.";
+  } else {
+    head = "مش قادرين نفتح الكاميرا";
+    body = "حصلت مشكلة في تشغيل الكاميرا. جرّب تاني، أو استخدم قارئ الباركود أو اكتب الرقم في الخانة.";
+  }
+  msg.hidden = false;
+  msg.innerHTML = "<b>" + esc(head) + "</b>" + esc(body);
+  camFoot(CAM_FOOT_RETRY);
+}
+
+async function camStart(){
+  const video = document.getElementById("camVideo");
+  const msg = document.getElementById("camMsg");
+  if (!video) return;
+  if (msg){ msg.hidden = true; msg.innerHTML = ""; }
+  const wrap = document.getElementById("camWrap");
+  if (wrap) wrap.style.display = "";
+  const help = document.getElementById("camHelp");
+  if (help) help.hidden = false;
+  const mb = document.getElementById("modalBody");
+  if (mb) mb.classList.remove("cam-body-error");
+  camFoot(CAM_FOOT_LIVE);
+  camHintEl("بنفتح الكاميرا…");
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+  } catch (e){ return camFail(e); }
+  /* الشاشة اتقفلت وهو بيسأل على الإذن */
+  if (!document.getElementById("camVideo")){
+    try { stream.getTracks().forEach(t => t.stop()); } catch (e){}
+    return;
+  }
+  const st = { stream: stream, detector: null, timer: null };
+  camState = st;
+  try { video.srcObject = stream; } catch (e){}
+  try { await video.play(); } catch (e){}
+  const D = camApi();
+  if (!D) { return camFail({ name: "NoDetector" }); }
+  let fmts = CAM_FORMATS;
+  try {
+    if (typeof D.getSupportedFormats === "function"){
+      const sup = (await D.getSupportedFormats()) || [];
+      const hit = CAM_FORMATS.filter(f => sup.indexOf(f) > -1);
+      if (hit.length) fmts = hit;
+      else if (sup.length) return camFail({ name: "NoFormats" });
+      else fmts = null;   /* المتصفح مش بيقول، فبنسيبه يجرب الافتراضي */
+    }
+  } catch (e){}
+  try { st.detector = fmts ? new D({ formats: fmts }) : new D(); }
+  catch (e){
+    try { st.detector = new D(); } catch (e2){ return camFail({ name: "NoDetector" }); }
+  }
+  camHintEl("ثبّت الباركود جوه الإطار");
+  camLoop(st);
+}
+
+function camLoop(st){
+  const video = document.getElementById("camVideo");
+  if (!video || !st.detector) return;
+  let busy = false, misses = 0;
+  st.timer = setInterval(async () => {
+    if (camState !== st || camDone) return;
+    if (busy) return;
+    if (!video.videoWidth || video.readyState < 2) return;
+    busy = true;
+    let hit = null;
+    try {
+      const res = await st.detector.detect(video);
+      if (res && res.length) hit = res[0];
+      misses = 0;
+    } catch (e){ misses++; }
+    busy = false;
+    if (camState !== st || camDone) return;
+    if (hit && hit.rawValue){ camHit(hit.rawValue); return; }
+    if (misses >= 20) camFail({ name: "DetectFail" });
+  }, 140);
+}
+
+/* اتقرأ باركود: نقفل الكاميرا على طول وندخّل الكود على مسار السكانر العادي */
+function camHit(code){
+  if (camDone) return;
+  const c = String(code || "").replace(/\s+/g, "").trim();
+  if (!c) return;
+  camDone = true;
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e){}
+  camStop();
+  closeModal();
+  setTimeout(() => { addByBarcode(c); }, 90);
+}
+
+async function openCamScan(){
+  if (!camApi()) return camUnsupported();
+  if (!camEnvOk()) return camEnvBad();
+  camStop();
+  camDone = false;
+  camSheet(`<div class="cam-wrap" id="camWrap">
+      <video id="camVideo" class="cam-video" playsinline muted autoplay></video>
+      <div class="cam-frame" aria-hidden="true"></div>
+      <div class="cam-hint" id="camHint">بنفتح الكاميرا…</div>
+    </div>
+    <div class="cam-msg" id="camMsg" hidden></div>
+    <div class="help" id="camHelp" style="margin-top:10px">قرّب الموبايل من الباركود وخليه جوه الإطار. أول ما يتقرأ، الكاميرا بتتقفل والصنف بيتضاف لوحده — ولو الصنف بالوزن أو بالقطعة، بيطلب الكمية زي قارئ الباركود.</div>`);
+  await camStart();
+}
+ACTIONS.camScan = () => { openCamScan(); };
+ACTIONS.camRetry = () => { openCamScan(); };
+
 /* ================= POS screen ================= */
 function renderPOS(){
   const cats = Array.from(new Set(S.products.map(p => p.category))).sort((a, b) => a.localeCompare(b, "ar"));
@@ -3406,7 +3636,16 @@ function renderPOS(){
       <section style="min-width:0">
         <div class="pos-tools">
         <div class="scan-bar">
-          <input id="scanInput" class="scan-input" data-enter="scan" placeholder="امسح الباركود أو اكتبه ثم Enter" autocomplete="off" spellcheck="false">
+          <input id="scanInput" class="scan-input" data-enter="scan" placeholder="امسح أو اكتب الباركود" autocomplete="off" spellcheck="false">
+          <button class="btn scan-cam" data-action="camScan" title="مسح الباركود بكاميرا الموبايل" aria-label="مسح الباركود بكاميرا الموبايل">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 8.5V6.5A1.5 1.5 0 0 1 4.5 5h2.2M21 8.5V6.5A1.5 1.5 0 0 0 19.5 5h-2.2M3 15.5v2A1.5 1.5 0 0 0 4.5 19h2.2M21 15.5v2A1.5 1.5 0 0 1 19.5 19h-2.2"/>
+              <rect x="6.5" y="9" width="2" height="6" rx=".5" fill="currentColor" stroke="none"/>
+              <rect x="10" y="9" width="1.6" height="6" rx=".5" fill="currentColor" stroke="none"/>
+              <rect x="13.2" y="9" width="2.2" height="6" rx=".5" fill="currentColor" stroke="none"/>
+              <rect x="17" y="9" width="1.4" height="6" rx=".5" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
           <button class="btn btn-primary" data-action="focusScan" style="min-height:58px;padding:0 24px">إضافة</button>
         </div>
         <div class="row" style="margin-top:8px;flex-wrap:nowrap;gap:8px">
