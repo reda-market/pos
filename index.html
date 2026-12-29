@@ -505,7 +505,7 @@ body.is-locked .mgr-only{display:none!important}
 
   /* bottom navigation */
   .mnav{
-    display:grid;grid-template-columns:repeat(9,1fr);
+    display:flex;justify-content:center;
     position:fixed;bottom:0;left:0;right:0;z-index:80;
     background:var(--card);border-top:1px solid var(--line);
     padding:5px 3px calc(5px + env(safe-area-inset-bottom));
@@ -513,7 +513,7 @@ body.is-locked .mgr-only{display:none!important}
   }
   .mnav .mnav-item{
     position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-    min-height:48px;width:100%;padding:3px 1px;border:0;background:none;border-radius:10px;
+    min-height:48px;flex:1 1 0;max-width:124px;min-width:0;width:auto;padding:3px 1px;border:0;background:none;border-radius:10px;
     font-size:9.5px;font-weight:700;color:var(--muted);white-space:nowrap;
   }
   .mnav .mnav-item svg{width:19px;height:19px;flex:0 0 19px;opacity:.8}
@@ -1959,7 +1959,9 @@ function permsOf(u){
 }
 /* إعدادات المحل (الاسم واللوجو والإيصال وطرق الدفع والترخيص) للمدير بس.
    المظهر (الوضع واللون) لكل مستخدم. */
-const LOCKED_MANAGER_VIEWS = ["purchases","stock","people","reports","close","backup","users","settings"];
+/* الشاشات اللي بتتقفل في وضع الكاشير مهما كانت صلاحياته.
+   «العملاء والموردون» و«تسليم الشفت» مش هنا: بيتبعوا الصلاحية اللي المدير بيديها. */
+const LOCKED_MANAGER_VIEWS = ["purchases","stock","reports","close","backup","users","settings"];
 function canManageShopUser(u){
   return !!u && (isAdmin(u) || permsOf(u).indexOf("backup") >= 0);
 }
@@ -1982,9 +1984,8 @@ function canOpen(viewName){
   return permsOf(u).indexOf(viewName) >= 0;
 }
 function firstAllowed(){
-  if (S.locked) return canOpen("pos") ? "pos" : null;
-  const order = ["pos","products","invoice","purchases","stock","people","reports","close","shift","backup"];
-  return order.find(v => canOpen(v)) || "pos";
+  const order = ["pos","invoice","people","shift","products","purchases","stock","reports","close","backup"];
+  return order.find(v => canOpen(v)) || null;
 }
 function activeAdmins(){ return S.users.filter(u => isAdmin(u) && u.active !== false); }
 
@@ -2738,6 +2739,7 @@ function go(name){
   if (!canOpen(name)){
     if (AUTH.user) toast("الحساب ده مش مسموح له يفتح الشاشة دي", "err");
     name = firstAllowed();
+    if (!name) return noAccessScreen();
   }
   setCartOpen(false);
   S.view = name;
@@ -2746,6 +2748,16 @@ function go(name){
   document.getElementById("pageSub").textContent = PAGES[name].sub;
   render();
   window.scrollTo({ top: 0 });
+}
+
+function noAccessScreen(){
+  S.view = null;
+  document.getElementById("pageTitle").textContent = "مفيش شاشات";
+  document.getElementById("pageSub").textContent = "الحساب ده مش مسموح له يفتح أي شاشة";
+  document.getElementById("view").innerHTML =
+    `<div class="card"><div class="empty">الحساب ده مفيهوش صلاحية لأي شاشة. كلّم المدير يظبط صلاحياته من شاشة المستخدمين.</div></div>`;
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  updateCartBar();
 }
 
 function render(){
