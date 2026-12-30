@@ -1119,6 +1119,14 @@ body.has-warn.has-trial .topbar{top:calc(var(--warnH) + 34px)}
       else if (m.addListener) m.addListener(onChange);
     }
   } catch (e) {}
+window.__afterPull = async function () {
+  try {
+    await loadState(); renderNav();
+    /* جهاز جديد: أول ما البيانات توصل من السيرفر بنقفل شاشة البداية ونفتح الكاشير */
+    if (!S.needSetup && document.getElementById("setupImport")) { try { closeModal(); } catch (e) {} }
+    go(S.view || "pos");
+  } catch (e) {}
+};
 })();
 </script>
 </head>
@@ -1312,10 +1320,12 @@ function openIDB(){
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) return reject(new Error("no-indexeddb"));
     let req;
-    try { req = indexedDB.open(DB_NAME, 9); } catch(e){ return reject(e); }
+    try { req = indexedDB.open(DB_NAME, 10); } catch(e){ return reject(e); }
     req.onupgradeneeded = e => {
       const db = e.target.result;
       STORES.forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: "id" }); });
+      /* طابور المزامنة: بيتكتب في نفس معاملة السجل، عشان مفيش فاتورة تتحفظ من غير ما تتطابور */
+      if (!db.objectStoreNames.contains("syncOutbox")) db.createObjectStore("syncOutbox", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("idb-error"));
@@ -1354,17 +1364,31 @@ const Store = {
       rq.onerror = () => rej(rq.error);
     });
   },
-  put(store, obj){
+  put(store, obj, opts){
+    const syn = (!(opts && opts.noSync) && window.Sync && window.Sync.syncable(store)) ? window.Sync : null;
+    if (syn) syn.stamp(store, obj);
     if (this._mem){
       const arr = this.memArr(store);
       const i = arr.findIndex(x => x.id === obj.id);
       if (i >= 0) arr[i] = obj; else arr.push(obj);
+      if (syn) this.outboxPushLocal([syn.queueEntry(store, obj)]);
       return Promise.resolve(obj);
     }
     if (_ls){
       const arr = this.lsAll(store).filter(x => x.id !== obj.id);
       arr.push(obj); this.lsWrite(store, arr);
+      if (syn) this.outboxPushLocal([syn.queueEntry(store, obj)]);
       return Promise.resolve(obj);
+    }
+    if (syn){
+      /* السجل وسطر الطابور في نفس المعاملة: إما الاتنين يتكتبوا أو ولا حاجة */
+      return new Promise((res, rej) => {
+        const tx = _db.transaction([store, "syncOutbox"], "readwrite");
+        tx.objectStore(store).put(obj);
+        tx.objectStore("syncOutbox").put(syn.queueEntry(store, obj));
+        tx.oncomplete = () => res(obj);
+        tx.onerror = () => rej(tx.error);
+      });
     }
     return new Promise((res, rej) => {
       const tx = _db.transaction(store, "readwrite");
@@ -1373,20 +1397,42 @@ const Store = {
       tx.onerror = () => rej(tx.error);
     });
   },
-  putMany(store, arr){
+  get(store, id){
+    if (this._mem) return Promise.resolve(this.memArr(store).find(x => x.id === id) || null);
+    if (_ls) return Promise.resolve(this.lsAll(store).find(x => x.id === id) || null);
+    return new Promise((res, rej) => {
+      const rq = _db.transaction(store, "readonly").objectStore(store).get(id);
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => rej(rq.error);
+    });
+  },
+  putMany(store, arr, opts){
+    const syn = (!(opts && opts.noSync) && window.Sync && window.Sync.syncable(store)) ? window.Sync : null;
+    if (syn) arr.forEach(x => syn.stamp(store, x));
     if (this._mem){
       const cur = this.memArr(store);
       arr.forEach(x => {
         const i = cur.findIndex(y => y.id === x.id);
         if (i >= 0) cur[i] = x; else cur.push(x);
       });
+      if (syn) this.outboxPushLocal(arr.map(x => syn.queueEntry(store, x)));
       return Promise.resolve(arr);
     }
     if (_ls){
       const map = new Map(this.lsAll(store).map(x => [x.id, x]));
       arr.forEach(x => map.set(x.id, x));
       this.lsWrite(store, Array.from(map.values()));
+      if (syn) this.outboxPushLocal(arr.map(x => syn.queueEntry(store, x)));
       return Promise.resolve(arr);
+    }
+    if (syn){
+      return new Promise((res, rej) => {
+        const tx = _db.transaction([store, "syncOutbox"], "readwrite");
+        const os = tx.objectStore(store), oq = tx.objectStore("syncOutbox");
+        arr.forEach(x => { os.put(x); oq.put(syn.queueEntry(store, x)); });
+        tx.oncomplete = () => res(arr);
+        tx.onerror = () => rej(tx.error);
+      });
     }
     return new Promise((res, rej) => {
       const tx = _db.transaction(store, "readwrite");
@@ -1414,6 +1460,95 @@ const Store = {
       tx.onerror = () => rej(tx.error);
     });
   },
+  /* ---------- طابور المزامنة ---------- */
+  outboxPushLocal(rows){
+    if (this._mem){ this.memArr("syncOutbox").push.apply(this.memArr("syncOutbox"), rows); return; }
+    const cur = this.lsAll("syncOutbox"); rows.forEach(r => cur.push(r)); this.lsWrite("syncOutbox", cur);
+  },
+  outboxAll(){
+    if (this._mem) return Promise.resolve(this.memArr("syncOutbox").slice());
+    if (_ls) return Promise.resolve(this.lsAll("syncOutbox"));
+    if (!_db) return Promise.resolve([]);
+    return new Promise((res, rej) => {
+      const rq = _db.transaction("syncOutbox", "readonly").objectStore("syncOutbox").getAll();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => rej(rq.error);
+    });
+  },
+  outboxTake(n){
+    return this.outboxAll().then(rows => rows.filter(r => !r.parked).sort((a, b) => a.at - b.at).slice(0, n));
+  },
+  outboxDel(id){
+    if (!_db && !_ls && !this._mem) return Promise.resolve();
+    if (this._mem){
+      const arr = this.memArr("syncOutbox"); const i = arr.findIndex(r => r.id === id);
+      if (i >= 0) arr.splice(i, 1); return Promise.resolve();
+    }
+    if (_ls){ this.lsWrite("syncOutbox", this.lsAll("syncOutbox").filter(r => r.id !== id)); return Promise.resolve(); }
+    return new Promise((res, rej) => {
+      const tx = _db.transaction("syncOutbox", "readwrite");
+      tx.objectStore("syncOutbox").delete(id);
+      tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    });
+  },
+  outboxDelGkey(gkey){
+    return this.outboxAll().then(rows => {
+      const ids = rows.filter(r => r.gkey === gkey).map(r => r.id);
+      let c = Promise.resolve();
+      ids.forEach(id => { c = c.then(() => this.outboxDel(id)); });
+      return c;
+    });
+  },
+  outboxFail(id, err){
+    return this.outboxAll().then(rows => {
+      const row = rows.find(r => r.id === id);
+      if (!row) return;
+      row.tries = (row.tries || 0) + 1;
+      row.last_error = String(err || "").slice(0, 200);
+      row.at = Date.now();
+      /* بعد محاولات كتير بنوقف المحاولة لكن السطر بيفضل — مفيش فاتورة بتتمسح */
+      if (row.tries >= 12) row.parked = true;
+      if (this._mem){
+        const arr = this.memArr("syncOutbox"); const i = arr.findIndex(r => r.id === id);
+        if (i >= 0) arr[i] = row; return;
+      }
+      if (_ls){ this.lsWrite("syncOutbox", rows); return; }
+      return new Promise((res, rej) => {
+        const tx = _db.transaction("syncOutbox", "readwrite");
+        tx.objectStore("syncOutbox").put(row);
+        tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+      });
+    });
+  },
+  /* دمج اللي جاي من السيرفر: الحقائق مش بتتغيّر، والإعدادات بآخر تعديل */
+  async mergeRemote(store, rows){
+    let applied = 0;
+    const mutable = store === "products" || store === "customers" || store === "suppliers" || store === "settings";
+    for (const row of rows){
+      /* السيرفر بيرجّع صف الجدول، والسجل نفسه جوه data */
+      const rec = (row && row.data && typeof row.data === "object") ? row.data : row;
+      const remote = Object.assign({}, rec);
+      delete remote.shop_id;
+      if (row && row.deleted) remote._deleted = true;
+      if (remote._deleted){
+        const cur = await this.get(store, remote.id);
+        if (cur){ await this.del(store, remote.id); applied++; }
+        continue;
+      }
+      const cur = await this.get(store, remote.id);
+      if (!cur){ await this.put(store, remote, { noSync: true }); applied++; continue; }
+      if (mutable && Number(remote.updated_at || 0) > Number(cur.updated_at || 0)){
+        if (store === "products"){
+          /* المخزون محسوب محليًا من الحركات، مش بيتاخد من السيرفر */
+          remote.stock = cur.stock;
+          if (cur.opening != null && remote.opening == null) remote.opening = cur.opening;
+        }
+        await this.put(store, remote, { noSync: true }); applied++;
+      }
+    }
+    return applied;
+  },
+
   async clearAll(){
     if (this._mem){ this._memData = {}; return; }
     for (const s of STORES){
@@ -1730,8 +1865,41 @@ async function loadState(){
     await Store.put("meta", { id: "seed", at: Date.now(), version: 1 });
   }
   if (!S.settings.id) S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings);
+  try { ensureOpening(); } catch (e) {}
   sortState();
 }
+
+/* ---------- المخزون: رصيد افتتاحي + كل الحركات ----------
+   الرقم اللي بيظهر على كارت الصنف زي ما هو، بس أصله بقى محسوب
+   من الحركات، عشان جهازين يبيعوا نفس الصنف من غير ما رصيد يضيع. */
+function movementSum(pid){
+  let s = 0;
+  for (const m of S.movements) if (m.pid === pid) s += Number(m.qty) || 0;
+  return s;
+}
+function ensureOpening(){
+  const changed = [];
+  S.products.forEach(p => {
+    if (typeof p.opening !== "number" || isNaN(p.opening)){
+      /* الرصيد الافتتاحي بيتحسب من الرقم الحالي ناقص الحركات، فالرقم ما بيتغيّرش */
+      p.opening = round3(Number(p.stock || 0) - movementSum(p.id));
+      changed.push(p);
+    }
+  });
+  if (changed.length) Store.putMany("products", changed);
+  return changed.length;
+}
+function recomputeAllStock(){
+  let n = 0;
+  S.products.forEach(p => {
+    const v = round3((Number(p.opening) || 0) + movementSum(p.id));
+    if (Math.abs(v - Number(p.stock || 0)) > 0.0005){ p.stock = v; n++; }
+  });
+  if (n) Store.putMany("products", S.products, { noSync: true });
+  return n;
+}
+window.__recomputeAllStock = recomputeAllStock;
+window.__ensureOpening = ensureOpening;
 
 function sortState(){
   S.products.sort((a, b) => a.name.localeCompare(b.name, "ar"));
@@ -2313,6 +2481,7 @@ function setupHTML(){
       <input id="su_pass2" type="password" autocomplete="new-password" data-enter="setupGo"></label>
     <button class="auth-btn" data-action="setupGo">إنشاء حساب المحل</button>
     ${(!isLicensed() && trialActive()) ? `<button class="auth-ghost" data-action="trialGo">جرّب البرنامج يوم كامل الأول</button>` : ""}
+    <button class="auth-link" data-action="cloudJoinOpen">المحل ده متسجّل بالفعل على السيرفر</button>
     ${legacy ? `<button class="auth-link" data-action="authBack">عندي حساب بالفعل على الجهاز ده</button>` : ""}
     <div class="auth-note">الحساب ده هو مدير المحل: بيشوف كل الشاشات ويضيف الكاشيرين. اسم المستخدم وكلمة السر بيتخزنوا على الجهاز بس.</div>`;
 }
@@ -7981,8 +8150,21 @@ function renderBackup(){
         </div>
         <button class="btn btn-sm" data-action="checkUpdate">تحقق من تحديث</button>
       </div>
+      <div class="divider"></div>
+      <div class="row-between" style="gap:10px;align-items:flex-start">
+        <div style="min-width:0">
+          <div class="small muted">قاعدة البيانات</div>
+          <div class="small bold" id="syncStatus" style="margin-top:2px">—</div>
+          <div class="small" id="syncSub" style="color:var(--muted-2);margin-top:2px"></div>
+        </div>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-sm" data-action="syncNow">ارفع دلوقتي</button>
+          <button class="btn btn-sm" data-action="syncAccount">الحساب</button>
+        </div>
+      </div>
     </div>`;
   if (window.__paintBuild) window.__paintBuild();
+  if (window.__paintSync) window.__paintSync();
 }
 
 CHANGES.payName = (v, d) => {
@@ -8240,6 +8422,92 @@ ACTIONS.saveShop = async () => {
   toast("تم حفظ بيانات المحل");
 };
 
+function renderSyncStatus(){
+  const a = document.getElementById("syncStatus"), b = document.getElementById("syncSub");
+  if (!a || !window.Sync) return;
+  const SY = window.Sync;
+  const set = (t1, t2) => { a.textContent = t1; b.textContent = t2 || ""; };
+  if (!SY.configured()){
+    set("بيانات المحل على الجهاز ده بس", "مفيش قاعدة بيانات متظبطة على النسخة دي");
+    return;
+  }
+  if (!SY.session()){
+    set("بيانات المحل على الجهاز ده بس", "مش متصل بقاعدة بيانات. سجّل الدخول مرة واحدة عشان تتنسخ على السيرفر");
+    return;
+  }
+  const st = SY.state;
+  const paint = n => {
+    const pend = Number(n) || 0;
+    const when = st.lastSyncAt ? "آخر رفع " + fmtTime(new Date(st.lastSyncAt)) : "لسه ما اترفعش حاجة";
+    if (st.lastError && pend) set("في " + num0(pend) + " سطر لسه ما وصلوش للسيرفر", "البيع شغال عادي — هيترفعوا لوحدهم أول ما الاتصال يرجع · " + when);
+    else if (pend) set("في " + num0(pend) + " سطر مستني الرفع", when);
+    else if (st.lastError) set("آخر محاولة رفع ما كملتش", "البيانات محفوظة على الجهاز. هنحاول تاني لوحدنا · " + when);
+    else if (st.lastSyncAt) set("البيانات على السيرفر كمان", when);
+    else set("البيانات على الجهاز ده", "لسه ما اترفعتش على السيرفر");
+    if (st.parked) b.textContent = (b.textContent ? b.textContent + " · " : "") + num0(st.parked) + " سطر محتاج مراجعة";
+  };
+  paint(st.pending);
+  SY.pendingCount().then(n => { st.pending = n; paint(n); }).catch(() => {});
+}
+window.__paintSync = renderSyncStatus;
+
+function openSyncLogin(){
+  const SY = window.Sync || {};
+  openModal("تسجيل الدخول لقاعدة البيانات", `
+    <p class="help" style="margin-top:0">الدخول محتاج نت مرة واحدة بس. بعد كده الجهاز بيفضل شغال عادي بدون نت.</p>
+    <label class="field"><span>الإيميل</span><input class="input" id="sy_email" inputmode="email" autocomplete="username" value="${esc((SY.session() || {}).email || "")}"></label>
+    <label class="field"><span>كلمة السر</span><input class="input" id="sy_pass" type="password" autocomplete="current-password"></label>
+    <label class="field"><span>اسم المحل (لو الحساب جديد)</span><input class="input" id="sy_shop" value="${esc(S.settings.shopName || "")}"></label>`,
+    `<button class="btn btn-primary" data-action="syncLoginGo">دخول</button>
+     <button class="btn" data-action="syncSignupGo">حساب جديد</button>
+     <button class="btn" data-action="closeModal">بعدين</button>`);
+}
+ACTIONS.syncAccount = () => openSyncLogin();
+ACTIONS.syncLoginGo = async () => {
+  const SY = window.Sync;
+  if (!SY || !SY.configured()){ toast("قاعدة البيانات لسه مش متظبطة على الجهاز ده", "err"); return; }
+  const email = String((document.getElementById("sy_email") || {}).value || "").trim();
+  const pass = String((document.getElementById("sy_pass") || {}).value || "");
+  const shop = String((document.getElementById("sy_shop") || {}).value || "").trim();
+  if (!email || !pass){ toast("اكتب الإيميل وكلمة السر", "err"); return; }
+  toast("بندخل…");
+  try {
+    await SY.signIn(email, pass);
+    await SY.resolveShop(shop);
+    closeModal(); renderSyncStatus(); toast("تم الدخول");
+    SY.start(); SY.syncNow("login").then(() => { renderSyncStatus(); });
+  } catch (e) {
+    toast("الدخول ما نجحش — اتأكد من الإيميل وكلمة السر والنت", "err");
+  }
+};
+ACTIONS.syncSignupGo = async () => {
+  const SY = window.Sync;
+  if (!SY || !SY.configured()){ toast("قاعدة البيانات لسه مش متظبطة على الجهاز ده", "err"); return; }
+  const email = String((document.getElementById("sy_email") || {}).value || "").trim();
+  const pass = String((document.getElementById("sy_pass") || {}).value || "");
+  const shopName = String((document.getElementById("sy_shop") || {}).value || "").trim() || S.settings.shopName || "محل";
+  if (!email || !pass){ toast("اكتب الإيميل وكلمة السر", "err"); return; }
+  toast("بنعمل الحساب…");
+  try {
+    await SY.signUp(email, pass);
+    const shop = await SY.resolveShop(shopName);
+    closeModal(); renderSyncStatus();
+    toast(shop ? "تم إنشاء الحساب والمحل" : "تم إنشاء الحساب — المحل هيتعمل أول مزامنة");
+    SY.start(); SY.syncNow("signup").then(() => renderSyncStatus());
+  } catch (e) {
+    toast("الحساب ما اتعملش — اتأكد من الإيميل وكلمة السر والنت", "err");
+  }
+};
+ACTIONS.syncNow = async () => {
+  const SY = window.Sync;
+  if (!SY || !SY.configured()){ toast("قاعدة البيانات لسه مش متظبطة"); return; }
+  if (!SY.session()){ openSyncLogin(); return; }
+  toast("بنزامن…");
+  const st = await SY.syncNow("manual");
+  renderSyncStatus();
+  toast(st.lastError ? "المزامنة ما كملتش — هنحاول تاني لوحدنا" : "تمت المزامنة", st.lastError ? "err" : "");
+};
+
 ACTIONS.checkUpdate = async () => {
   if (!("serviceWorker" in navigator)) { toast("دي نسخة محلية، مفيش تحديث تلقائي"); return; }
   try {
@@ -8344,6 +8612,122 @@ ACTIONS.setupGo = async () => {
   try { if (window.POSTheme) POSTheme.setUser(admin.id); } catch (e){}
   enterApp();
   toast("تم إنشاء حساب المحل — أهلاً بيك");
+};
+
+/* ================= محل متسجّل على السيرفر بالفعل =================
+   الجهاز الجديد بيدخل بحساب المحل السحابي، وبعدها بنعمل حساب الكاشير
+   المحلي من بيانات المحل، وبنسأل عن حاجة واحدة بس: كلمة سر الكاشير على
+   الجهاز ده (قفل الكاشير محتاج كلمة سر محلية، مش كلمة سر السحابة). */
+let CLOUD_JOIN = { email: "", shop: "" };
+
+ACTIONS.cloudJoinOpen = () => {
+  const card = document.getElementById("authCard");
+  if (!card) return;
+  card.innerHTML = `
+    <div class="auth-brand">
+      <div class="mk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 4.6 6v6c0 4.6 3.1 8.2 7.4 9.4 4.3-1.2 7.4-4.8 7.4-9.4V6L12 2.6z"/><path d="m8.8 12.1 2.2 2.2 4.3-4.4"/></svg></div>
+      <div class="brand-txt">
+        <h2 class="auth-title">المحل على السيرفر</h2>
+        <div class="auth-sub">دخول بحساب المحل عشان الجهاز ده ياخد بياناته</div>
+      </div>
+    </div>
+    <div class="auth-err" id="cjErr"></div>
+    <label class="f"><span>إيميل حساب المحل</span>
+      <input id="cj_email" inputmode="email" autocapitalize="none" dir="ltr" autocomplete="username"></label>
+    <label class="f"><span>كلمة سر الحساب</span>
+      <input id="cj_pass" type="password" dir="ltr" autocomplete="current-password" data-enter="cloudJoinGo"></label>
+    <button class="auth-btn" data-action="cloudJoinGo">دخول وربط الجهاز</button>
+    <button class="auth-link" data-action="cloudJoinBack">رجوع</button>
+    <div class="auth-note">محتاج نت المرة دي بس. بعد كده الجهاز بيبيع عادي بدون نت.</div>`;
+  setTimeout(() => { try { document.getElementById("cj_email").focus(); } catch (e) {} }, 150);
+};
+ACTIONS.cloudJoinBack = () => showAuth("setup");
+
+ACTIONS.cloudJoinGo = async () => {
+  const email = String((document.getElementById("cj_email") || {}).value || "").trim();
+  const pass = String((document.getElementById("cj_pass") || {}).value || "");
+  const err = document.getElementById("cjErr");
+  const fail = m => { if (err){ err.textContent = m; err.style.display = "block"; } };
+  if (err) err.style.display = "none";
+  if (!email || !pass) return fail("اكتب الإيميل وكلمة السر");
+  if (!window.Sync || !Sync.configured()) return fail("النسخة دي مش متظبطة على قاعدة بيانات");
+  const btn = document.querySelector("#authCard .auth-btn");
+  if (btn){ btn.disabled = true; btn.textContent = "بندخل…"; }
+  try {
+    await Sync.signIn(email, pass);
+    const shop = await Sync.resolveShop();
+    if (!shop){ throw new Error("no-shop"); }
+    const st = await Sync.syncNow("join");
+    if (window.__afterPull) await window.__afterPull();
+    CLOUD_JOIN = { email, shop };
+    cloudJoinAskPassword();
+  } catch (e) {
+    if (btn){ btn.disabled = false; btn.textContent = "دخول وربط الجهاز"; }
+    fail(String(e && e.message || "").indexOf("no-shop") >= 0
+      ? "الحساب ده مش مربوط بمحل على السيرفر"
+      : "الدخول ما نجحش — اتأكد من الإيميل وكلمة السر والنت");
+  }
+};
+
+function cloudJoinAskPassword(){
+  const card = document.getElementById("authCard");
+  if (!card) return;
+  const shopName = (S.settings && S.settings.shopName) || "محل";
+  card.innerHTML = `
+    <div class="auth-brand">
+      <div class="mk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-1.5 11a2 2 0 0 1-2 1.8H6.5a2 2 0 0 1-2-1.8L3 9z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg></div>
+      <div class="brand-txt">
+        <h2 class="auth-title">${esc(shopName)}</h2>
+        <div class="auth-sub">البيانات نزلت على الجهاز. باقي حاجة واحدة.</div>
+      </div>
+    </div>
+    <div class="auth-err" id="cjErr2"></div>
+    <label class="f"><span>كلمة سر الكاشير على الجهاز ده</span>
+      <input id="cj_localpass" type="password" autocomplete="new-password" placeholder="٤ حروف أو أرقام على الأقل" data-enter="cloudJoinFinish"></label>
+    <button class="auth-btn" data-action="cloudJoinFinish">ابدأ الشغل</button>
+    <div class="auth-note">دي كلمة السر اللي بتقفل شاشات المدير على الجهاز ده. مش كلمة سر حساب السيرفر.</div>`;
+  setTimeout(() => { try { document.getElementById("cj_localpass").focus(); } catch (e) {} }, 150);
+}
+
+ACTIONS.cloudJoinFinish = async () => {
+  const pass = String((document.getElementById("cj_localpass") || {}).value || "");
+  const err = document.getElementById("cjErr2");
+  const fail = m => { if (err){ err.textContent = m; err.style.display = "block"; } };
+  if (err) err.style.display = "none";
+  if (pass.length < 4) return fail("كلمة السر ٤ حروف أو أرقام على الأقل");
+  const btn = document.querySelector("#authCard .auth-btn");
+  if (btn){ btn.disabled = true; btn.textContent = "لحظة…"; }
+  try {
+    const users = await usersAll();
+    let username = String((CLOUD_JOIN.email || "owner").split("@")[0]).replace(/[^a-zA-Z0-9_.-]/g, "") || "owner";
+    let base = username, n = 1;
+    while (userByName(users, username)) { username = base + (++n); }
+    const shopName = (S.settings && S.settings.shopName) || "محل";
+    const ownerName = (S.settings && (S.settings.ownerName || S.settings.cashierName)) || "مدير المحل";
+    const admin = {
+      id: "u_" + uid(), name: ownerName, username,
+      salt: randomSalt(), role: "admin", perms: ALL_PERMS.slice(), active: true,
+      trialUntil: null, createdAt: Date.now()
+    };
+    admin.hash = hashPass(pass, admin.salt);
+    await Store.put("users", admin);
+    for (const u of users){
+      if (isFactoryAdmin(u) || (isLicensed() && isTrialUser(u))){ try { await Store.del("users", u.id); } catch (e){} }
+    }
+    S.settings = Object.assign({}, DEFAULT_SETTINGS, S.settings, { shopName });
+    try { await Store.put("settings", S.settings); } catch (e){}
+    S.users = await usersAll();
+    AUTH.user = admin;
+    saveSession(admin);
+    try { if (window.POSTheme) POSTheme.setUser(admin.id); } catch (e){}
+    enterApp();
+    if (window.__paintSync) window.__paintSync();
+    toast("الجهاز اتوصل بالمحل — أهلاً بيك");
+    try { Sync.syncNow("joined"); } catch (e){}
+  } catch (e) {
+    if (btn){ btn.disabled = false; btn.textContent = "ابدأ الشغل"; }
+    fail("حصلت مشكلة في إنشاء حساب الجهاز. جرّب تاني.");
+  }
 };
 
 /* ================= boot ================= */
@@ -8517,6 +8901,7 @@ async function bootAuth(){
   catch (e){ logged = false; }
   if (!logged) return;
   enterApp();
+
 })();
 </script>
 <script>
@@ -8575,6 +8960,372 @@ async function bootAuth(){
   document.addEventListener("DOMContentLoaded", paint);
   paint();
 })();
+</script>
+<script>
+/* =========================================================
+   طبقة المزامنة (النسخة المحلية هي الأصل)
+   كل كتابة بتتحفظ محليًا أولًا، وفي نفس المعاملة بتتحط في طابور
+   المزامنة. مفيش فاتورة بتستنى النت، ومفيش فاتورة بتضيع.
+   ========================================================= */
+(function () {
+  var CONFIG = {
+    /* هتتحدد لما المشروع الحقيقي يبقى جاهز. طول ما هي فاضية التطبيق
+       شغال محلي بالكامل، ومفيش أي محاولة اتصال. */
+    url: "https://jjepgsizhcpwgsjpsdrn.supabase.co",
+    anonKey: "sb_publishable_tpO_5VxXbaQooWnUiQDgnQ_I6NcDQXB",
+    shopId: ""
+  };
+  var DEVICE_KEY = "smpos_device_id";
+  var CONFIG_KEY = "smpos_sync_config";
+  var SESSION_KEY = "smpos_session";
+  var STATE_KEY = "smpos_sync_state";
+  var ENTITIES = {
+    products: "mutable", customers: "mutable", suppliers: "mutable", settings: "mutable",
+    sales: "fact", purchases: "fact", movements: "fact", ledger: "fact",
+    returns: "fact", closes: "fact", supplierPays: "fact", shifts: "fact",
+    meta: "local"
+  };
+  function tableOf(entity) { return "pos_" + entity; }
+  var PULL_ORDER = ["products", "customers", "suppliers", "settings", "sales", "purchases", "movements", "ledger", "returns", "closes", "supplierPays", "shifts"];
+  var BATCH = 100, MAX_TRIES = 12;
+
+  function uid() {
+    var a = new Uint8Array(12);
+    (crypto.getRandomValues ? crypto.getRandomValues(a) : a.forEach(function (_, i) { a[i] = Math.floor(Math.random() * 256); }));
+    return Array.prototype.map.call(a, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  }
+  function deviceId() {
+    var d = null;
+    try { d = localStorage.getItem(DEVICE_KEY); } catch (e) {}
+    if (!d) { d = "dev_" + uid().slice(0, 10); try { localStorage.setItem(DEVICE_KEY, d); } catch (e) {} }
+    return d;
+  }
+  var DEVICE = deviceId();
+
+  function gkey(id) { return DEVICE + ":" + id; }
+  function syncable(store) {
+    if (!configured()) return false; /* جهاز محلي بحت: مفيش طابور بيكبر من غير داعي */
+    return ENTITIES[store] === "mutable" || ENTITIES[store] === "fact";
+  }
+
+  /* بيتنده من Store.put جوه نفس المعاملة: بيختم السجل ويجهّز سطر الطابور */
+  function stamp(store, obj) {
+    var now = Date.now();
+    if (!obj.device_id) obj.device_id = DEVICE;
+    if (!obj.updated_at) obj.updated_at = now;
+    if (!obj.created_at) obj.created_at = obj.updated_at;
+    obj._gkey = gkey(obj.id);
+    return obj;
+  }
+  function queueEntry(store, obj) {
+    var payload;
+    try { payload = JSON.parse(JSON.stringify(obj)); } catch (e) { payload = obj; }
+    delete payload._gkey;
+    payload.shop_id = CONFIG.shopId || payload.shop_id || "";
+    return { id: uid(), entity: store, gkey: obj._gkey, op: "upsert", at: Date.now(), tries: 0, last_error: "", payload: payload };
+  }
+  function tombstone(store, id) {
+    return { id: id, _deleted: true, device_id: DEVICE, updated_at: Date.now(), _gkey: gkey(id), shop_id: CONFIG.shopId || "" };
+  }
+
+  try { var c0 = JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}"); if (c0 && c0.url) { CONFIG.url = c0.url; CONFIG.anonKey = c0.anonKey || ""; CONFIG.shopId = c0.shopId || ""; } } catch (e) {}
+
+  var state = { lastPullAt: 0, lastSyncAt: 0, lastError: "", running: false, pending: 0 };
+  try { var s = JSON.parse(localStorage.getItem(STATE_KEY) || "{}"); if (s && s.lastPullAt) state.lastPullAt = s.lastPullAt; } catch (e) {}
+  function saveState() { try { localStorage.setItem(STATE_KEY, JSON.stringify({ lastPullAt: state.lastPullAt, lastSyncAt: state.lastSyncAt })); } catch (e) {} }
+
+  function persistConfig() { try { localStorage.setItem(CONFIG_KEY, JSON.stringify(CONFIG)); } catch (e) {} }
+  function session() { try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) { return null; } }
+  function setSession(s) { try { if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY); } catch (e) {} }
+
+  function configured() { return !!(CONFIG.url && CONFIG.anonKey); }
+  function online() { return navigator.onLine !== false; }
+  function base() { return CONFIG.url.replace(/\/+$/, ""); }
+
+  function headers(extra) {
+    var s = session() || {};
+    var h = { "apikey": CONFIG.anonKey, "Content-Type": "application/json", "Accept": "application/json" };
+    h["Authorization"] = "Bearer " + (s.access_token || CONFIG.anonKey);
+    if (extra) Object.keys(extra).forEach(function (k) { h[k] = extra[k]; });
+    return h;
+  }
+
+  /* ---------- تسجيل الدخول (GoTrue) ---------- */
+  function signIn(email, password) {
+    if (!configured()) return Promise.reject(new Error("not-configured"));
+    return fetch(base() + "/auth/v1/token?grant_type=password", {
+      method: "POST", headers: headers(), body: JSON.stringify({ email: email, password: password })
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error("login-failed:" + r.status + ":" + t.slice(0, 120)); });
+      return r.json();
+    }).then(function (d) {
+      setSession({ access_token: d.access_token, refresh_token: d.refresh_token, email: email, uid: (d.user || {}).id || "", expires_at: Date.now() + (d.expires_in || 3600) * 1000 });
+      return session();
+    });
+  }
+  function signUp(email, password) {
+    if (!configured()) return Promise.reject(new Error("not-configured"));
+    return fetch(base() + "/auth/v1/signup", {
+      method: "POST", headers: headers(), body: JSON.stringify({ email: email, password: password })
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error("signup-failed:" + r.status + ":" + t.slice(0, 140)); });
+      return r.json();
+    }).then(function (d) {
+      if (d.access_token) {
+        setSession({ access_token: d.access_token, refresh_token: d.refresh_token, email: email, uid: (d.user || {}).id || "", expires_at: Date.now() + (d.expires_in || 3600) * 1000 });
+        return session();
+      }
+      /* لو تأكيد الإيميل شغال، الحساب بيتعمل بس الدخول بيحتاج تأكيد */
+      return signIn(email, password);
+    });
+  }
+
+  /* بعد الدخول: بنجيب المحل من العضوية، ولو مفيش بنعمل محل جديد */
+  function resolveShop(shopName) {
+    var s = session() || {};
+    if (!s.access_token) return Promise.resolve("");
+    var uid = s.uid || "";
+    var url = base() + "/rest/v1/pos_shop_members?select=shop_id,role" + (uid ? "&user_id=eq." + encodeURIComponent(uid) : "") + "&limit=1";
+    return fetch(url, { headers: headers() }).then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) return null;
+      return r.json();
+    }).then(function (rows) {
+      if (Array.isArray(rows) && rows.length) {
+        CONFIG.shopId = rows[0].shop_id;
+        persistConfig();
+        return CONFIG.shopId;
+      }
+      if (rows === null) return ""; /* الجداول لسه مش موجودة */
+      return fetch(base() + "/rest/v1/rpc/pos_create_shop", {
+        method: "POST", headers: headers(), body: JSON.stringify({ p_name: shopName || "محل" })
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (id) {
+        if (typeof id === "string" && id) {
+          CONFIG.shopId = id;
+          persistConfig();
+          return id;
+        }
+        return "";
+      });
+    }).catch(function () { return ""; });
+  }
+
+  function refresh() {
+    var s = session();
+    if (!s || !s.refresh_token) return Promise.resolve(false);
+    return fetch(base() + "/auth/v1/token?grant_type=refresh_token", {
+      method: "POST", headers: headers(), body: JSON.stringify({ refresh_token: s.refresh_token })
+    }).then(function (r) {
+      if (!r.ok) return false;
+      return r.json().then(function (d) {
+        setSession({ access_token: d.access_token, refresh_token: d.refresh_token || s.refresh_token, email: s.email, uid: s.uid, expires_at: Date.now() + (d.expires_in || 3600) * 1000 });
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+  function ensureToken(force) {
+    var s = session();
+    if (!s) return Promise.resolve(false);
+    if (!force && s.expires_at && s.expires_at - Date.now() > 60000) return Promise.resolve(true);
+    return refresh();
+  }
+
+  /* ---------- الطابور ---------- */
+  function hasStore() {
+    try { return typeof Store !== "undefined" && !!Store.outboxAll; } catch (e) { return false; }
+  }
+  function pendingCount() {
+    if (!hasStore()) return Promise.resolve(0);
+    return Store.outboxAll().then(function (rows) { return rows.length; });
+  }
+  function drainOne(row) {
+    var table = tableOf(row.entity);
+    var p = row.payload || {};
+    /* الجدول بياخد أعمدة محددة، والسجل كله جوه data */
+    var body = {
+      _gkey: row.gkey,
+      shop_id: CONFIG.shopId || p.shop_id || "",
+      id: p.id,
+      device_id: p.device_id || DEVICE,
+      updated_at: Number(p.updated_at) || Date.now(),
+      deleted: !!p._deleted,
+      data: p
+    };
+    var url = base() + "/rest/v1/" + table + "?on_conflict=_gkey";
+    return fetch(url, {
+      method: "POST",
+      headers: headers({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
+      body: JSON.stringify([body])
+    }).then(function (r) {
+      if (r.ok) return { ok: true };
+      return r.text().then(function (t) { return { ok: false, status: r.status, retry: r.status >= 500 || r.status === 429 || r.status === 401, error: r.status + " " + t.slice(0, 160) }; });
+    }).catch(function (e) { return { ok: false, retry: true, error: String(e && e.message || e) }; });
+  }
+
+  /* بيبعت الطابور بالترتيب. بيمسح السطر بعد نجاح السيرفر بس. */
+  function push() {
+    if (!configured() || !session()) return Promise.resolve({ pushed: 0, failed: 0 });
+    return pendingCount().then(function (n) {
+      if (!n) return { pushed: 0, failed: 0 };
+      return Store.outboxTake(BATCH).then(function (rows) {
+        var pushed = 0, failed = 0;
+        var chain = Promise.resolve();
+        rows.forEach(function (row) {
+          chain = chain.then(function () {
+            if (failed) return; /* وقفنا عشان نحافظ على الترتيب */
+            /* التوكن لو انتهى: بنجدده مرة واحدة ونعيد نفس السطر، عشان الطابور ما يقفش */
+            function attempt(retried) {
+              return drainOne(row).then(function (res) {
+                if (res.ok) return res;
+                if (res.status === 401 && !retried) {
+                  return ensureToken(true).then(function (ok) { return ok ? attempt(true) : res; });
+                }
+                return res;
+              });
+            }
+            return attempt(false).then(function (res) {
+              if (res.ok) { pushed++; return Store.outboxDelGkey(row.gkey); }
+              failed++;
+              return Store.outboxFail(row.id, res.error);
+            });
+          });
+        });
+        return chain.then(function () { return { pushed: pushed, failed: failed }; });
+      });
+    });
+  }
+
+  /* ---------- السحب ---------- */
+  function pullEntity(entity) {
+    var since = state.lastPullAt || 0;
+    var url = base() + "/rest/v1/" + tableOf(entity) + "?shop_id=eq." + encodeURIComponent(CONFIG.shopId) +
+      "&updated_at=gt." + since + "&select=*&order=updated_at.asc&limit=500";
+    return fetch(url, { headers: headers() }).then(function (r) {
+      if (!r.ok) return [];
+      return r.json();
+    }).then(function (rows) {
+      if (!Array.isArray(rows) || !rows.length) return 0;
+      return Store.mergeRemote(entity, rows).then(function (applied) { return applied; });
+    }).catch(function () { return 0; });
+  }
+
+  function pull() {
+    if (!configured() || !session()) return Promise.resolve(0);
+    var total = 0, maxAt = state.lastPullAt;
+    var chain = Promise.resolve();
+    PULL_ORDER.forEach(function (e) {
+      chain = chain.then(function () {
+        return pullEntity(e).then(function (n) {
+          total += n;
+        });
+      });
+    });
+    return chain.then(function () {
+      state.lastPullAt = Date.now();
+      saveState();
+      return total;
+    });
+  }
+
+  /* أول مرة بس: كل اللي موجود على الجهاز يتطابور عشان السيرفر ياخده.
+     بعد كده كل كتابة جديدة بتتطابور لوحدها. */
+  function backfillOnce() {
+    if (!configured() || !session() || !hasStore()) return Promise.resolve(0);
+    try { if (localStorage.getItem("smpos_backfilled_" + (CONFIG.shopId || ""))) return Promise.resolve(0); } catch (e) {}
+    var n = 0, chain = Promise.resolve();
+    PULL_ORDER.forEach(function (e) {
+      chain = chain.then(function () {
+        return Store.all(e).then(function (rows) {
+          var c = Promise.resolve();
+          rows.forEach(function (r) { c = c.then(function () { n++; return Store.put(e, r); }); });
+          return c;
+        });
+      });
+    });
+    return chain.then(function () {
+      try { localStorage.setItem("smpos_backfilled_" + (CONFIG.shopId || ""), "1"); } catch (e) {}
+      return n;
+    });
+  }
+
+  function syncNow(reason) {
+    if (!configured() || !session() || state.running) return Promise.resolve(state);
+    /* مفيش اعتماد على navigator.onLine: بنحاول، ولو مفيش نت الـfetch بيرجع بسرعة */
+
+    state.running = true;
+    return ensureToken()
+      .then(function (ok) { if (!ok) throw new Error("no-token"); return CONFIG.shopId ? CONFIG.shopId : resolveShop(); })
+      .then(function (shop) { if (!shop) throw new Error("no-shop"); return backfillOnce(); })
+      .then(function () {
+        /* الرصيد الافتتاحي بيتثبت قبل ما أي حركة من جهاز تاني توصل */
+        if (window.__ensureOpening) { try { window.__ensureOpening(); } catch (e) {} }
+        return push();
+      })
+      .then(function (p) {
+        return pull().then(function (pulled) {
+          state.lastSyncAt = Date.now();
+          state.lastError = p.failed ? "push-failed" : "";
+          if (pulled > 0 && window.__afterPull) {
+            /* بنعيد تحميل الحالة الأول، وبعدها نحسب المخزون من الحركات كلها */
+            return Promise.resolve(window.__afterPull()).then(function () {
+              if (window.__recomputeAllStock) { try { window.__recomputeAllStock(); } catch (e) {} }
+            });
+          }
+          return pendingCount().then(function (n) { state.pending = n; return state; });
+        });
+      })
+      .then(function () {
+        /* أي حاجة اتولدت أثناء السحب بتتبعت في نفس المزامنة، والرقم اللي على الشاشة بيبقى حقيقي */
+        return pendingCount().then(function (n) {
+          if (!n || state.lastError) { state.pending = n; return state; }
+          return push().then(function () { return pendingCount(); })
+            .then(function (n2) { state.pending = n2; return state; });
+        });
+      })
+      .catch(function (e) { state.lastError = String(e && e.message || e); return state; })
+      .then(function (s) { state.running = false; return s; });
+  }
+
+  /* ---------- التشغيل ---------- */
+  var timer = null;
+  function loop(ms) {
+    if (timer) clearInterval(timer);
+    timer = setInterval(function () { syncNow("timer"); }, ms || 45000);
+  }
+  window.addEventListener("online", function () { syncNow("online"); });
+  window.addEventListener("offline", function () { state.lastError = "offline"; });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) syncNow("visible"); });
+
+  window.Sync = {
+    config: CONFIG,
+    device: DEVICE,
+    gkey: gkey,
+    syncable: syncable,
+    stamp: stamp,
+    queueEntry: queueEntry,
+    tombstone: tombstone,
+    state: state,
+    configured: configured,
+    session: session,
+    signIn: signIn,
+    signUp: signUp,
+    resolveShop: resolveShop,
+    tableOf: tableOf,
+    signOut: function () { setSession(null); },
+    pendingCount: pendingCount,
+    push: push,
+    pull: pull,
+    syncNow: syncNow,
+    backfill: backfillOnce,
+    start: function () { if (configured()) { syncNow("start"); loop(); } },
+    setConfig: function (c) {
+      Object.keys(c || {}).forEach(function (k) { CONFIG[k] = c[k]; });
+      persistConfig();
+    }
+  };
+})();
+
+try { window.Sync.start(); } catch (e) {}
 </script>
 </body>
 </html>
